@@ -2,6 +2,10 @@
 
 原生 iOS、Android、HarmonyOS 车控客户端及 Home Assistant 示例。独立导出，包含可选蓝牙钥匙源码；不包含原项目历史、厂商二进制、个人车辆授权材料或服务器管理工具。
 
+> **[写在下一次开源之前，聊聊那把蓝牙钥匙](docs/写在开源这一天.md)**
+>
+> 从国庆开始分析协议，到凌晨一趟趟往车边跑，我想跟你们说说这把钥匙是怎么做出来的，也说说那句让我寒心的话。
+
 ## iOS
 
 需要 macOS、Xcode 和 iOS 17+。打开 `CheryControl.xcodeproj`，选择 CheryControl Scheme，在 Signing & Capabilities 中设置自己的开发团队和唯一 Bundle ID 后运行。未签名包需自行签名安装。
