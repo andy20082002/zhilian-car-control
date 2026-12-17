@@ -436,7 +436,7 @@ private struct HomeComponentLibrary: View {
     private let groups: [(String, [String])] = [
         ("车况与信息", ["overview", "identity", "sticker", "tyres", "range", "fuel", "battery", "electricRange", "odometer", "average", "powertrain", "time"]),
         ("车辆操作", ["lock", "air", "engine", "find", "windows", "windowClose", "windowVent", "windowOpen", "climate", "tailgate", "charge", "location", "data", "refresh", "library"]),
-        ("常用入口", ["settings", "theme", "stickerSettings", "guide", "diagnostics", "updates", "shortcuts", "supporters", "sponsor", "follow"]),
+        ("常用入口", ["settings", "theme", "stickerSettings", "guide", "diagnostics", "updates", "shortcuts", "sponsor", "follow"]),
         ("留白与旧功能区", ["spacer", "custom"])
     ]
     private func matching(_ keys: [String]) -> [String] {

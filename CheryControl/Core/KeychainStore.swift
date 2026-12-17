@@ -56,6 +56,24 @@ public enum KeychainStore {
     public static func saveQQBinding(_ value: QQManualBinding?) throws {
         if let value { try save(value, account: "qq_manual_binding") } else { try clear(account: "qq_manual_binding") }
     }
+    public static func loadJetourSession() throws -> JSON? { try load(account: "jetour_session", as: JSON.self) }
+    public static func saveJetourSession(_ value: JSON) throws { try save(value, account: "jetour_session") }
+    public static func loadJetourTicket() throws -> CommandTicket? { try load(account: "jetour_pending_ticket", as: CommandTicket.self) }
+    public static func saveJetourTicket(_ value: CommandTicket) throws { try save(value, account: "jetour_pending_ticket") }
+    public static func clearJetourTicket() throws { try clear(account: "jetour_pending_ticket") }
+
+    public static func loadJetourControlCode(vin: String) throws -> String? {
+        _ = try Vehicle(vin: vin, name: "", platform: "jetour")
+        return try load(account: "jetour_control_code." + vin, as: String.self)
+    }
+    public static func saveJetourControlCode(_ code: String?, vin: String) throws {
+        _ = try Vehicle(vin: vin, name: "", platform: "jetour")
+        let account = "jetour_control_code." + vin
+        guard let code, !code.isEmpty else { try clear(account: account); return }
+        guard code.range(of: "^[0-9]{6}$", options: .regularExpression) != nil else { throw CheryError.invalidInput }
+        try save(code, account: account)
+    }
+
     private static func query(account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,

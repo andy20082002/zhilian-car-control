@@ -20,6 +20,18 @@ final class AppModel: ObservableObject {
     }
     @Published var vehicles: [Vehicle] = [] { didSet { publishWidgets() } }
     @Published var selected: Vehicle?
+    @Published private var vehiclePermissions: [String: VehiclePermissionProfile] = [:]
+    func permissions(for car: Vehicle) -> VehiclePermissionProfile {
+        guard loggedIn, !isDemo else { return .init() }
+        return vehiclePermissions[provider.rawValue + ":" + car.controlID] ?? .init()
+    }
+    private func refreshPermissions(for car: Vehicle) async {
+        guard !isDemo, let service else { return }
+        let identity = provider.rawValue + ":" + car.controlID
+        let body = try? await service.readData("permissions", parameters: [:], vin: car.vin)
+        guard loggedIn, identity == provider.rawValue + ":" + (selected?.controlID ?? "") else { return }
+        vehiclePermissions[identity] = body.map { VehiclePermissionProfile(body: $0, vehicle: car) } ?? .init()
+    }
     @Published var snapshot: VehicleSnapshot = .empty { didSet { publishWidgets() } }
     @Published private(set) var qqImageBase64: String?
     private var qqImagePhone: String?
@@ -83,9 +95,6 @@ final class AppModel: ObservableObject {
             defer { isBusy = false }
             do {
                 loggedIn = try await service.restore()
-                if loggedIn, let cached = HomeStateCache(provider: provider.rawValue).load() {
-                    vehicles = [cached.0]; selected = cached.0; snapshot = cached.1
-                }
                 await restorePendingBanner()
                 if loggedIn { await loadVehiclesAndState() }
                 #if DEBUG
@@ -105,7 +114,7 @@ final class AppModel: ObservableObject {
     // App Intents and the UI share this model/service, busy guard and durable journal.
     private func shortcutOperation<T>(_ work: (any VehicleServing) async throws -> T) async throws -> T {
         await initializationTask?.value
-        guard loggedIn, !isDemo, let service else { throw VehicleShortcutError("请先打开智联车控并登录真实账号。") }
+        guard loggedIn, !isDemo, let service else { throw VehicleShortcutError("请先打开奇瑞车控并登录真实账号。") }
         guard !isBusy else { throw VehicleShortcutError("App 正在处理其他操作，请稍后再试。") }
         isBusy = true
         defer { isBusy = false }
@@ -235,6 +244,7 @@ final class AppModel: ObservableObject {
         switch provider {
         case .chery: return try VehicleService(config: .bundled())
         case .zhiyun: return try ZhiyunVehicleService()
+        case .jetour: return try JetourVehicleService()
         case .qq: return try VehicleService(config: .bundled(), store: SecureQQStore(), qqMode: true)
         }
     }
@@ -278,7 +288,6 @@ final class AppModel: ObservableObject {
         isBusy = true; defer { isBusy = false }
         do {
             try await service.login(phone: phone, password: password)
-            HomeStateCache(provider: provider.rawValue).clear()
             isDemo = false; loggedIn = true
             selected = nil; snapshot = .empty
             await restorePendingBanner()
@@ -422,7 +431,6 @@ final class AppModel: ObservableObject {
                 return
             }
             try await service.loginSMS(phone: phone, code: code)
-            HomeStateCache(provider: provider.rawValue).clear()
             isDemo = false; loggedIn = true
             selected = nil; snapshot = .empty; smsHint = nil; qqImageBase64 = nil; qqImagePhone = nil
             await restorePendingBanner()
@@ -501,7 +509,7 @@ final class AppModel: ObservableObject {
 
     func refresh() async {
         DiagnosticLog.shared.record("user.refresh", ["busy": isBusy, "logged_in": loggedIn])
-        guard loggedIn, !isBusy, refreshDepth == 0 else { return }
+        guard !isBusy else { return }
         beginStateRefresh()
         isBusy = true
         defer { endStateRefresh(); isBusy = false }
@@ -509,6 +517,21 @@ final class AppModel: ObservableObject {
             try? await Task.sleep(for: .milliseconds(350))
             if let selected { snapshot = demoSnapshot(for: selected) }
         } else { await loadVehiclesAndState() }
+    }
+
+    /// The digital-key page needs a definite outcome for the vehicle-list read,
+    /// independent of the selected vehicle's unrelated telemetry request.
+    /// Uses the same busy/lifecycle gates as ordinary refreshes, so a foreground
+    /// event cannot start a second account read while this one is in flight.
+    func refreshVehicleListForDigitalKey() async -> VehicleListRefreshOutcome {
+        guard !isBusy else { return .busy }
+        guard loggedIn else { return .notLoggedIn }
+        guard !isDemo else { return .demo }
+        guard provider == .chery, service != nil else { return .unavailable }
+        beginStateRefresh()
+        isBusy = true
+        defer { endStateRefresh(); isBusy = false }
+        return await loadVehicleList(clearSnapshot: false)
     }
 
     func selectVehicle(_ car: Vehicle) {
@@ -714,7 +737,6 @@ final class AppModel: ObservableObject {
             defer { isBusy = false }
             do {
                 if !isDemo { try await service?.logout() }
-                HomeStateCache(provider: provider.rawValue).clear()
                 isDemo = false; loggedIn = false; vehicles = []; selected = nil
                 snapshot = .empty; banner = .idle
                 // Pending commands remain securely stored and reappear after a real login.
@@ -728,8 +750,8 @@ final class AppModel: ObservableObject {
         automaticRefreshTask?.cancel(); automaticRefreshTask = nil
         automaticRefreshRequested = false
         DiagnosticLog.shared.record("session.expired", ["credentials_cleared": expired.credentialsCleared])
-        HomeStateCache(provider: provider.rawValue).clear()
         loggedIn = false; isDemo = false
+        vehiclePermissions = [:]
         vehicles = []; selected = nil; snapshot = .empty
         temperatures = [:]; durations = [:]; activeAction = nil
         banner = .idle
@@ -744,30 +766,63 @@ final class AppModel: ObservableObject {
         else { banner = .idle }
     }
     private func loadVehiclesAndState() async {
-        guard let service else { return }
+        guard service != nil else { return }
         beginStateRefresh(); defer { endStateRefresh() }
+        if case .success = await loadVehicleList() {
+            await refreshSelectedState()
+        }
+    }
+
+    /// Shared list handling preserves current selection and the existing empty
+    /// list/session-expiry behavior without hiding its result from callers.
+    private func loadVehicleList(clearSnapshot: Bool = true) async -> VehicleListRefreshOutcome {
+        guard let service else { return .unavailable }
         do {
+            let previousVehicleID = selected?.controlID
             let list = try await service.vehicles()
             vehicles = list
             // Keep a manual selection while it still exists; otherwise default to the first car,
             // including multi-vehicle accounts and when the previous car was removed.
-            let previousID = selected?.controlID
-            selected = list.first { $0.controlID == previousID } ?? list.first
-            if selected?.controlID != previousID { snapshot = .empty }
+            selected = list.first { $0.controlID == selected?.controlID } ?? list.first
+            if clearSnapshot || selected == nil || selected?.controlID != previousVehicleID {
+                snapshot = .empty
+            }
             if let car = selected, car.isQQ { airTemperature = 25; airMinutes = 5 }
             if list.isEmpty { alertMessage = provider == .qq ? "QQ 列表暂无车辆，授权账号可在 QQ 车辆管理中手动添加已授权 VIN。" : "当前账号下暂无绑定车辆" }
-            await refreshSelectedState()
-        } catch { if !(await handleSessionExpiry(error)) { alertMessage = ErrorFormatter.message(for: error) } }
+            return .success
+        } catch {
+            let message = ErrorFormatter.message(for: error)
+            if !(await handleSessionExpiry(error)) { alertMessage = message }
+            return .failure(message: Self.vehicleListRefreshMessage(for: error))
+        }
     }
+
+    /// Do not return arbitrary localized errors, request URLs or response bodies
+    /// through the digital-key feedback contract.
+    private static func vehicleListRefreshMessage(for error: Error) -> String {
+        if let expired = error as? SessionExpiredError { return expired.localizedDescription }
+        if let urlError = error as? URLError {
+            return urlError.code == .timedOut
+                ? "读取车辆列表超时，请检查网络后重试。"
+                : "读取车辆列表时网络连接失败，请检查网络后重试。"
+        }
+        if let chery = error as? CheryError {
+            if case .business(let code) = chery,
+               code.range(of: "^[A-Za-z0-9_-]{1,40}$", options: .regularExpression) == nil {
+                return "车辆服务暂未返回可用列表，请稍后重试。"
+            }
+            return ErrorFormatter.message(for: chery)
+        }
+        return "暂时无法读取车辆列表，请稍后重试；仍有问题时可导出记录反馈。"
+    }
+
     private func refreshSelectedState() async {
-        guard let car = selected, car.supportsRemoteControl, let service else { return }
+        guard let car = selected, car.supportsRemoteControl || car.isJetour, let service else { return }
         beginStateRefresh(); defer { endStateRefresh() }
         do {
+            await refreshPermissions(for: car)
             let result = try await service.state(vin: car.vin)
-            if selected?.controlID == car.controlID {
-                snapshot = result
-                if !isDemo { HomeStateCache(provider: provider.rawValue).save(car: car, snapshot: result) }
-            }
+            if selected?.vin == car.vin { snapshot = result }
         } catch { if !(await handleSessionExpiry(error)) { alertMessage = ErrorFormatter.message(for: error) } }
     }
     private func rememberClimate(temperature: Int, minutes: Int, vin: String) {

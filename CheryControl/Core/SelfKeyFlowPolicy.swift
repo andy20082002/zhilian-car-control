@@ -2,6 +2,16 @@ import Foundation
 
 /// Pure policies shared by the BLE paths; they do not scan, connect or write.
 enum SelfKeyFlowPolicy {
+    static func materialMatchesVehicle(materialVIN: String?, selectedVIN: String) -> Bool {
+        guard let materialVIN else { return false }
+        let expected = selectedVIN.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let stored = materialVIN.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard expected.unicodeScalars.allSatisfy(\.isASCII),
+              stored.unicodeScalars.allSatisfy(\.isASCII),
+              expected.range(of: "^[A-HJ-NPR-Z0-9]{17}$", options: .regularExpression) != nil else { return false }
+        return expected == stored
+    }
+
     static func advertisedName(local: String?, cached: String?) -> String {
         let local = local?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return (local.isEmpty ? (cached ?? "") : local).uppercased()

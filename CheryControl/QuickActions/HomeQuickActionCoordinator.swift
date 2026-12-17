@@ -47,9 +47,25 @@ import SwiftUI
 
 @MainActor final class CheryApplicationDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        #if BLUETOOTH_KEYS_ENABLED
+        // 常驻钥匙：用户上次开着的话，冷启动直接接上，不用再进页面点一次。
+        if UserDefaults.standard.bool(forKey: SelfKeyChannel.daemonKey),
+           let vin = UserDefaults.standard.string(forKey: "dkLastVIN"),
+           vin.count >= 11 {
+            // 让 UI 先起来再抢链路，避免启动阶段 CoreBluetooth 和界面初始化互相等。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                SelfKeyChannel.shared.startDaemon(expectedName: "", vin: vin)
+            }
+        }
+        #endif
         return true
     }
     func applicationDidBecomeActive(_ application: UIApplication) {
+        #if BLUETOOTH_KEYS_ENABLED
+        // 回前台补一刀：挂起期间系统可能把 pending connect 清掉，
+        // 不补就会出现"打开 App 也没反应"，非得手动点一次。
+        SelfKeyChannel.shared.nudgeDaemon()
+        #endif
     }
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         let configuration = UISceneConfiguration(name: session.configuration.name, sessionRole: session.role)

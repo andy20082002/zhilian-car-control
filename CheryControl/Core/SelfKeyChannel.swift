@@ -26,6 +26,7 @@ enum SelfKeyError: LocalizedError {
     case sessionExpired
     /// 车端要求加密链路，而本机没有可用的配对记录 —— 只能在车机上取码配对一次。
     case pairingRequired
+    case pairingCodeUnavailable
 
     var errorDescription: String? {
         #if DIST_BUILD
@@ -35,6 +36,7 @@ enum SelfKeyError: LocalizedError {
         case .connectTimeout: return "连接超时，稍后会自动重试。"
         case .disconnected, .sessionExpired: return "连接已断开，正在重连。"
         case .pairingRequired: return SelfKeyChannel.pairingGuidance
+        case .pairingCodeUnavailable: return "尚未取得本车配对码，已停止本次连接。请靠近车辆后重试；仍未取得时分享连接记录。"
         default: return "这次没有连上，请重试。"
         }
         #else
@@ -50,6 +52,7 @@ enum SelfKeyError: LocalizedError {
         case .disconnected: return "链路断开"
         case .sessionExpired: return "会话超时"
         case .pairingRequired: return "车端要求加密链路，本机没有有效配对记录（insufficient authentication / encryption 或 peerRemovedPairingInformation）。\n" + SelfKeyChannel.pairingGuidance
+        case .pairingCodeUnavailable: return "尚未取得本车配对码，已停止连接，未继续订阅或发送认证。"
         }
         #endif
     }
@@ -221,7 +224,7 @@ enum SelfKeyMaterialBridge {
         let payload: Data
     }
 
-    static func load() throws -> Material {
+    static func load(expectedVIN: String? = nil) throws -> Material {
         guard let raw = try readKeychain(authorizedService, account: "classic-key-v1") else {
             throw SelfKeyError.material("本机还没领到钥匙材料：先去「蓝牙钥匙」页把 ②③④ 走完。")
         }
@@ -239,6 +242,10 @@ enum SelfKeyMaterialBridge {
             #else
             throw SelfKeyError.material("钥匙材料结构不认识（不是 op31 的 vckInfo/df/encKey）。")
             #endif
+        }
+        if let expectedVIN,
+           !SelfKeyFlowPolicy.materialMatchesVehicle(materialVIN: root["vin"] as? String, selectedVIN: expectedVIN) {
+            throw SelfKeyError.material("本机钥匙材料不属于当前车辆，请到「管理本机钥匙」核对本车材料。")
         }
         // SDK 只约束 info 必须 147B、两段合计不超过 508B；df 是可变的
         // （实际见过 70 和 71 两种）。之前把 71 写死，导致领到的料被判成"长度不对"。
@@ -304,9 +311,18 @@ enum SelfKeyMaterialBridge {
 
 /// All App BLE entry points require a successful, unexpired server receipt.
 /// Neither a typed code nor a configuration from an internal test grants access.
+/// 连接前置条件：本车连接资料能解析出广播名与配对参数。
+///
+/// 2026-12-07 取消授权码之后，这里不再校验任何凭证，只回答
+/// 「这辆车的广播名和配对方式齐不齐」——不齐就没法握手，也不该发码。
 enum KeyAccessGate {
     static func unlocked(vin: String) -> Bool {
-        DKProfileStore.authorizedProfile(vin: vin) != nil
+        guard !vin.isEmpty else { return false }
+        // 先同步激活本车参数：M1E 原厂分支的解析要求存在一份新鲜配置，
+        // 冷启动时 active 还是 nil，直接 resolve 会被误判成「已过期」。
+        guard DKProfileStore.activateLocal(vin: vin),
+              let name = try? SelfPairingConfigurationStore.expectedName(vin: vin) else { return false }
+        return (try? SelfPairingConfigurationStore.resolve(vin: vin, expectedName: name)) != nil
     }
 }
 
@@ -696,11 +712,74 @@ final class SelfKeyChannel: NSObject, ObservableObject {
         running && linkAlive && sessionEstablished && verifiedFrameCount > 0
     }
 
+    /// The link can be up while the key session is still being verified.
+    var isTransportConnected: Bool { running && linkAlive }
+
     /// Lets the user page avoid presenting another vehicle's live connection.
     var vehicleVIN: String { pairingVIN }
 
+    #if DEBUG
+    enum DemoPreviewState: String, CaseIterable, Identifiable {
+        case idle = "未连接"
+        case connecting = "连接中"
+        case connected = "已连接"
+        case daemon = "守护中"
+        var id: String { rawValue }
+    }
+
+    private var demoPreviewTask: Task<Void, Never>?
+
+    func simulateDemoConnect(vin: String) {
+        demoPreviewTask?.cancel()
+        pairingVIN = vin
+        daemonRunning = false
+        needsPairing = false
+        pairingPreparationError = nil
+        running = true
+        linkAlive = false
+        sessionEstablished = false
+        verifiedFrameCount = 0
+        phase = .scanning
+        demoPreviewTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard let self, !Task.isCancelled else { return }
+            self.linkAlive = true
+            self.phase = .handshaking
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled else { return }
+            self.sessionEstablished = true
+            self.phase = .session
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            self.verifiedFrameCount = 1
+        }
+    }
+
+    func applyDemoPreview(_ state: DemoPreviewState, vin: String) {
+        demoPreviewTask?.cancel()
+        pairingVIN = vin
+        needsPairing = false
+        pairingPreparationError = nil
+        switch state {
+        case .idle:
+            running = false; daemonRunning = false; linkAlive = false
+            sessionEstablished = false; verifiedFrameCount = 0; phase = .idle
+        case .connecting:
+            running = true; daemonRunning = false; linkAlive = true
+            sessionEstablished = false; verifiedFrameCount = 0; phase = .handshaking
+        case .connected:
+            running = true; daemonRunning = false; linkAlive = true
+            sessionEstablished = true; verifiedFrameCount = 1; phase = .session
+        case .daemon:
+            running = false; daemonRunning = true; linkAlive = false
+            sessionEstablished = false; verifiedFrameCount = 0; phase = .idle
+        }
+    }
+    #endif
+
     var userStatusTitle: String {
         if isConnectionVerified { return "已连接车辆" }
+        if pairingPreparationError != nil { return "配对码未就绪" }
         if needsPairing || phase == .pairing { return "等待系统配对" }
         switch phase {
         case .idle: return sessionEstablished ? "已断开" : "未连接"
@@ -716,6 +795,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
     }
 
     var userStatusMessage: String {
+        if let pairingPreparationError { return pairingPreparationError }
         if isConnectionVerified {
             return "钥匙验证通过，已收到车辆状态。车门是否解锁请以实车反馈为准。"
         }
@@ -742,6 +822,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
     /// 连接前从广播里算出来的配对码。车端一旦被连上就停止广播，所以码只能提前取；
     /// 系统配对框弹出时没法切页面，码必须已经在屏幕最上面挂住。
     @Published private(set) var pairingCode: String?
+    @Published private(set) var pairingPreparationError: String?
     /// 同一条广播的四种取法，主候选不对时人工再试。
     @Published private(set) var pairingAlternatives: [PairCode.Candidate] = []
     /// 这一次会话的新鲜数原文，报告和界面都要用。
@@ -778,6 +859,9 @@ final class SelfKeyChannel: NSObject, ObservableObject {
     /// 广播采样里的最优一帧：iOS 对同一条广播会交替上报「精简包」和「完整包」，
     /// 只留信息量最大的那条，不然会拿 `59 07 00 00` 这种空包算出垃圾码。
     private var advScore = -1
+    private var pairingAdvertisementLengths: [Int: Int] = [:]
+    private var pairingAdvertisementFailures = Set<Int>()
+    private var pairingCodePreparedThisRound = false
 
     /// 上行原始计数（**不看帧类型**）。
     ///
@@ -996,7 +1080,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
     }
 
     /// 导出当前日志（优先用落盘的那份，能覆盖到被杀之前的记录）。
-    func exportLogURL() -> URL? {
+    func exportLogURL(configurationSummary: String? = nil) -> URL? {
         #if DIST_BUILD
         let name = "蓝牙钥匙记录.txt"
         #else
@@ -1007,7 +1091,11 @@ final class SelfKeyChannel: NSObject, ObservableObject {
         // 闪退之后内存里的东西就没了，但 ingeek-probe.log 是逐行 fsync 落盘的。
         // 把它的尾巴附在后面，用户点一次导出就等于把崩溃现场一起发回来。
         let crashTail = IngeekVendorBridge.traceTail(4000)
-        var body = header + lines.joined(separator: "\n")
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未知"
+        let context = "构建：" + build + "\n导出时间：" + ISO8601DateFormatter().string(from: Date()) + "\n"
+        var body = header + context
+        if let configurationSummary { body += "\n" + configurationSummary + "\n\n" }
+        body += lines.joined(separator: "\n")
         if !crashTail.isEmpty {
             body += "\n\n=== 取证尾部（官方通道步骤 / 崩溃栈） ===\n" + crashTail
         }
@@ -1054,7 +1142,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
     ///   - monitorSeconds: 会话建立后继续监听多久（看有没有 10 秒一帧的状态上报）。
     func start(expectedName: String, vin: String, monitorSeconds: Double = 240) {
         guard KeyAccessGate.unlocked(vin: vin) else {
-            fail("请先在「蓝牙钥匙本地配置」保存当前车辆的配置。")
+            fail("本车连接资料还不完整，请先在数字钥匙页更新资料，或从云端补全本车标识。")
             return
         }
         if daemonRunning {
@@ -1094,7 +1182,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
     /// 一次性跑和常驻循环共用这一段，避免两条路径慢慢跑偏。
     private func performHandshake(vin: String, banner: String) async throws {
         guard KeyAccessGate.unlocked(vin: vin) else {
-            throw SelfKeyError.material("请先完成本机与当前车辆的钥匙授权。")
+            throw SelfKeyError.material("本车连接资料还不完整，请先补全本车标识。")
         }
         prepareForCycle()
         pairingVIN = vin
@@ -1103,8 +1191,23 @@ final class SelfKeyChannel: NSObject, ObservableObject {
         expectedName = configuration.target.advertisedName
         pairingState.begin(vin: vin)
         // 解包是 RSA + AES-GCM，毫秒级，直接在主线程做完，省一层并发。
-        let material = try VehicleKeyMaterial.load()
-        let auth = try AuthorizationPayload.load()
+        let material: VehicleKeyMaterial
+        let auth: Data
+        if configuration.source == .cheryM1EIOS {
+            #if canImport(CheryBLEKeySDK)
+            // New model support uses one same-VIN package for both secrets and
+            // authorization data. Never fall back to another car's newest TA.
+            let bridged = try SelfKeyMaterialBridge.load(expectedVIN: vin)
+            material = VehicleKeyMaterial(rootKey: bridged.rootKey, source: "本机")
+            auth = bridged.payload
+            #else
+            throw SelfKeyError.material("本机未提供当前车辆的钥匙材料。")
+            #endif
+        } else {
+            material = try VehicleKeyMaterial.load()
+            auth = try AuthorizationPayload.load()
+        }
+        log("· 连接算法来源：" + configuration.source.rawValue)
 
         log(banner)
         #if !DIST_BUILD
@@ -1153,7 +1256,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
     /// 21:45 的实测已经验证：会话建立 240 秒内开门、点火全部正常。
     func startDaemon(expectedName: String, vin: String) {
         guard KeyAccessGate.unlocked(vin: vin) else {
-            fail("请先在「蓝牙钥匙本地配置」保存当前车辆的配置。")
+            fail("本车连接资料还不完整，请先在数字钥匙页更新资料，或从云端补全本车标识。")
             return
         }
         guard !daemonRunning else {
@@ -1286,6 +1389,10 @@ final class SelfKeyChannel: NSObject, ObservableObject {
     /// 每轮开始前把上一轮的链路、缓冲、等待点全部清干净。
     /// 和 `shutdown` 的区别：不归还链路、不动 `running`，因为常驻循环马上还要用。
     private func prepareForCycle() {
+        pairingCodePreparedThisRound = false
+        pairingPreparationError = nil
+        pairingAdvertisementLengths = [:]
+        pairingAdvertisementFailures = []
         pairCodeConfiguration = nil
         stopEvictLoop()
         central?.stopScan()
@@ -1366,6 +1473,10 @@ final class SelfKeyChannel: NSObject, ObservableObject {
     }
 
     private func reset() {
+        pairingCodePreparedThisRound = false
+        pairingPreparationError = nil
+        pairingAdvertisementLengths = [:]
+        pairingAdvertisementFailures = []
         pairCodeConfiguration = nil
         // `lines` 不再清空：以前每轮开连前都置空，导致「连接记录」页面在
         // 开始连接的那一刻变成空白，看起来像日志没记录。文件一直是追加的，
@@ -1478,7 +1589,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
     /// 少数时候（13:13 那次）连上 3.5 秒后换发一条新数并持续推送。后者才是配对窗口
     /// 的种子，用它算出来的码才可能对。一旦看到新数就提前结束，不必等满。
     private func observePairingWindow(seconds: Double) async {
-        guard seconds > 0 else { return }
+        guard seconds > 0, !receivedPairedStatus else { return }
         let baseline = pairingNonce
         let started = Date()
         #if DIST_BUILD
@@ -1513,10 +1624,14 @@ final class SelfKeyChannel: NSObject, ObservableObject {
     /// 配对期间保持扫描：官方 `startReceivePairCodeAdvertisement` 就是一直开着，
     /// 每来一条广播重算一次码，等 `0x40` 才写。我们以前扫完就关，等于只听开头三秒。
     private func startPairingWatch() {
-        guard !pairingWatchActive else { return }
-        pairingWatchActive = true
-        advScore = -1
-        log("· 配对期间保持收广播（车端连上后若换数，自动换码）")
+        guard !receivedPairedStatus else { return }
+        if !pairingWatchActive {
+            pairingWatchActive = true
+            advScore = -1
+            log("· 配对期间保持收广播（车端连上后若换数，自动换码）")
+        }
+        // A temporary observation scan may have stopped the central while the
+        // flag stayed true. Reassert scanning instead of silently returning.
         central?.scanForPeripherals(withServices: nil,
                                     options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
     }
@@ -1547,7 +1662,32 @@ final class SelfKeyChannel: NSObject, ObservableObject {
             log("· 广播里取到配对码 \(code)（新鲜数 \(pairingNonce)）")
             detail = "配对码 \(code) —— 等系统框弹出来输进去"
         } else {
-            log("· 这段广播里没取到配对码，按常态继续")
+            log("· 预扫未取得配对码；广播长度统计：" + pairingAdvertisementLengthSummary)
+        }
+    }
+
+    private var pairingAdvertisementLengthSummary: String {
+        pairingAdvertisementLengths.keys.sorted().map { "\($0)B×\(pairingAdvertisementLengths[$0] ?? 0)" }.joined(separator: "，")
+    }
+
+    /// No new-model link/subscription may trigger the system pairing UI before
+    /// a code from this round's selected target is available. A cached profile
+    /// or the ability to establish GATT is not evidence of a pairing code.
+    private func requirePairingCodeBeforeConnecting() throws {
+        guard let configuration = pairCodeConfiguration else {
+            pairingPreparationError = "本车连接配置不可用，请先更新车辆资料。"
+            log("· 本轮没有可用配对配置，停止连接")
+            throw SelfKeyError.pairingCodeUnavailable
+        }
+        guard needsPairing || configuration.source == .cheryM1EIOS else { return }
+        // The exact single-byte completion may arrive during subscription or
+        // the observation await. Its display is cleared, but this same live
+        // connection must continue to cryptographically verify the key.
+        if linkAlive, receivedPairedStatus, pairingCodePreparedThisRound { return }
+        guard let code = outgoingPairCode, PairCode.littleEndianBytes(code) != nil else {
+            pairingPreparationError = SelfKeyError.pairingCodeUnavailable.localizedDescription
+            log("· 未取得本轮本车配对码，停止连接；广播长度统计：" + pairingAdvertisementLengthSummary)
+            throw SelfKeyError.pairingCodeUnavailable
         }
     }
 
@@ -1562,6 +1702,10 @@ final class SelfKeyChannel: NSObject, ObservableObject {
         // 只有确实可能需要配对时才多花这两秒半，常态连接不受影响。
         if needsPairing || pairingCode == nil {
             await prefetchAdvertisement(seconds: 2.5)
+        }
+        try requirePairingCodeBeforeConnecting()
+        defer {
+            if linkAlive, pairCodeConfiguration?.source == .cheryM1EIOS { startPairingWatch() }
         }
 
         // 优先沿用断线时挂给系统的那条请求：它可能已经在路上，
@@ -1633,6 +1777,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
 
         peripheral = target.peripheral
         if let data = candidateAdvertisements[target.peripheral.identifier] { absorbAdvertisement(data) }
+        try requirePairingCodeBeforeConnecting()
         target.peripheral.delegate = self
         central?.stopScan()
 
@@ -1643,6 +1788,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
         }
 
+        try requirePairingCodeBeforeConnecting()
         var ok = await connectOnce(target.peripheral)
         if !ok {
             // 重试前再清一次，并等回调落地，避免上一次 pending 的 connect 干扰。
@@ -1650,6 +1796,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
             let n = evictLinks(reason: "重试前")
             log("· 首次连接失败（清掉 \(n) 个占用），1.5 秒后重试")
             try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try requirePairingCodeBeforeConnecting()
             ok = await connectOnce(target.peripheral)
         }
         guard ok else { throw SelfKeyError.connectTimeout }
@@ -1865,6 +2012,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
             }
         }
         guard ok else { throw SelfKeyError.gatt("8 秒内没枚举完") }
+        try requirePairingCodeBeforeConnecting()
 
         for uuid in [sideUUID, rxUUID] {
             if let c = characteristic(uuid) {
@@ -1904,6 +2052,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
 
     /// 前三步：能力查询 → 认证两片 → 拿 challenge。
     private func authenticate(payload: Data, rootKey: Data) async throws -> Data {
+        try requirePairingCodeBeforeConnecting()
         phase = .handshaking
         #if DIST_BUILD
         detail = "正在与车机确认…"
@@ -1915,6 +2064,7 @@ final class SelfKeyChannel: NSObject, ObservableObject {
         // 用的种子；连接前扫到的那条很可能已经过期。先把它等出来，再去碰需要加密的
         // 特征：一碰就会把系统配对框顶到前台，那一刻再回头等广播已经来不及了。
         await observePairingWindow(seconds: (pairingCode != nil || needsPairing) ? 2.5 : 0)
+        try requirePairingCodeBeforeConnecting()
 
         // ① 能力查询：19 字节，照抄实测报文
         let capability = Data(dkHex: "011101000fff0000000f010001000101000000")!
@@ -1960,11 +2110,14 @@ final class SelfKeyChannel: NSObject, ObservableObject {
         #endif
 
         // ③ 车端给 32 字节加密 challenge
-        guard let reply = await awaitFrame(timeout: 6, matching: { $0.type == 0x64 && $0.payload.count >= 38 }) else {
+        guard let reply = await awaitFrame(timeout: 6, matching: {
+            SelfKeyHandshakeResponse.matches(type: $0.type, command: $0.cmd, payload: $0.payload,
+                                             requestSerial: 1, requestType: 0x02)
+        }) else {
             throw SelfKeyError.noResponse("认证后没收到应答")
         }
-        let enc = reply.payload.subdata(in: 6..<reply.payload.count)
-        guard enc.count == 32 else { throw SelfKeyError.crypto("应答长度 \(enc.count)B，不符合预期") }
+        let enc = try SelfKeyHandshakeResponse.ciphertext(payload: reply.payload, expectedCount: 32)
+        log(String(format: "· 已匹配认证应答 type=%02x，流水和回显校验通过", reply.type))
         let plain = try DKCrypto.aesCBC(enc, key: rootKey, iv: DKCrypto.zeroIV, encrypt: false)
         guard let challenge = DKCrypto.stripPad80(plain), challenge.count == 24 else {
             throw SelfKeyError.crypto("应答解出来长度不对（材料可能不属于这台车）")
@@ -1991,10 +2144,14 @@ final class SelfKeyChannel: NSObject, ObservableObject {
         try await send(DKFrame.encode(type: 0x03, cmd: 0xa1, messageId: 0x0002, payload: cipher))
         log("→ 会话请求 80B（随机数 \(nonce.dkHex)）")
 
-        guard let reply = await awaitFrame(timeout: 6, matching: { $0.type == 0x64 && $0.payload.count >= 86 }) else {
+        guard let reply = await awaitFrame(timeout: 6, matching: {
+            SelfKeyHandshakeResponse.matches(type: $0.type, command: $0.cmd, payload: $0.payload,
+                                             requestSerial: 2, requestType: 0x03)
+        }) else {
             throw SelfKeyError.noResponse("会话请求没有回应")
         }
-        let enc = reply.payload.subdata(in: 6..<reply.payload.count)
+        let enc = try SelfKeyHandshakeResponse.ciphertext(payload: reply.payload, expectedCount: 80)
+        log(String(format: "· 已匹配会话应答 type=%02x，流水和回显校验通过", reply.type))
         let opened = try DKCrypto.aesCBC(enc, key: rootKey, iv: DKCrypto.zeroIV, encrypt: false)
         guard let body = DKCrypto.stripPad80(opened), body.count == 64 else {
             throw SelfKeyError.crypto("会话应答解不出 64 字节")
@@ -2338,6 +2495,8 @@ extension SelfKeyChannel: CBCentralManagerDelegate {
     /// `pairCode`。我们以前在这里直接 return，等于车端一旦被连上就再也听不到它说话——
     /// 而配对窗口里它恰恰可能换发新数（实测 13:13 那次连上 3.5 秒后才公布）。
     private func absorbAdvertisement(_ data: Data) {
+        pairingAdvertisementLengths[data.count, default: 0] += 1
+        guard !receivedPairedStatus else { return }
         let bytes = [UInt8](data)
         guard bytes.count >= 4 else { return }
         // 会话之后只有「配对还没了结」时才继续吃广播，已绑定/已配对就不要再改了。
@@ -2356,7 +2515,9 @@ extension SelfKeyChannel: CBCentralManagerDelegate {
         do {
             guard let pairCodeConfiguration else { throw SelfPairingConfigurationStore.ConfigurationError.missingIdentifier }
             primary = try PairCode.calculate(in: data, configuration: pairCodeConfiguration)
+            pairingCodePreparedThisRound = true
         } catch {
+            pairingCodePreparedThisRound = false
             // The latest target advertisement supersedes the old one even when
             // it cannot yield a deterministic code. Never retain/send old data.
             clearPairCode()
@@ -2364,7 +2525,9 @@ extension SelfKeyChannel: CBCentralManagerDelegate {
             pendingPairNonce = ""
             deferredPairCodeReason = nil
             postConnectNonceSeen = false
-            log("· 当前本车广播无法确定配对码，已清除旧码：" + error.localizedDescription)
+            if pairingAdvertisementFailures.insert(data.count).inserted {
+                log("· 本车 \(data.count)B 广播无法确定配对码，已清除旧码：" + error.localizedDescription)
+            }
             return
         }
         let list = [primary]
@@ -2553,7 +2716,7 @@ extension SelfKeyChannel: CBCentralManagerDelegate {
     /// 按已验证的类型 2 配置只跑一轮，不轮流发送猜测候选码。
     func runDiagnostic(expectedName: String, vin: String) {
         guard KeyAccessGate.unlocked(vin: vin) else {
-            fail("请先在「蓝牙钥匙本地配置」保存当前车辆的配置。")
+            fail("本车连接资料还不完整，请先在数字钥匙页更新资料，或从云端补全本车标识。")
             return
         }
         guard !running, !daemonRunning else { return }
@@ -2603,7 +2766,7 @@ extension SelfKeyChannel: CBCentralManagerDelegate {
     /// 「写已确认、车端零反应、1~4 秒被踢」。再换时序只是重复同一件事。
     func runLinkProbe(expectedName: String, vin: String) {
         guard KeyAccessGate.unlocked(vin: vin) else {
-            fail("请先在「蓝牙钥匙本地配置」保存当前车辆的配置。")
+            fail("本车连接资料还不完整，请先在数字钥匙页更新资料，或从云端补全本车标识。")
             return
         }
         guard !running, !daemonRunning else { return }
@@ -2756,7 +2919,7 @@ extension SelfKeyChannel: CBCentralManagerDelegate {
 
     func runPermissionSweep(expectedName: String, vin: String) {
         guard KeyAccessGate.unlocked(vin: vin) else {
-            fail("请先在「蓝牙钥匙本地配置」保存当前车辆的配置。")
+            fail("本车连接资料还不完整，请先在数字钥匙页更新资料，或从云端补全本车标识。")
             return
         }
         guard !running, !daemonRunning else { return }
@@ -2959,6 +3122,7 @@ extension SelfKeyChannel: CBCentralManagerDelegate {
         guard rssi != 127,
               SelfKeyFlowPolicy.acceptsAdvertisement(name: name, expectedName: expectedName,
                   identifier: peripheral.identifier, selectedIdentifier: self.peripheral?.identifier) else { return }
+        let firstSightThisRound = candidates[peripheral.identifier] == nil
         lastRSSI = rssi
         if let mf = manufacturer {
             candidateAdvertisements[peripheral.identifier] = mf
@@ -2975,7 +3139,9 @@ extension SelfKeyChannel: CBCentralManagerDelegate {
         }
         if !expectedName.isEmpty, name == expectedName {
             let st = Self.stateLabel(peripheral.state)
-            log("· 扫到本车 \(name)（\(rssi) dBm，state=\(st)）")
+            if firstSightThisRound {
+                log("· 扫到本车 \(name)（\(rssi) dBm，state=\(st)）")
+            }
             if peripheral.state == .connected {
                 log("⚠️ 本车当前已被某条链路连着，接下来会先断开再连")
             }
@@ -3384,31 +3550,32 @@ extension SelfKeyChannel: CBPeripheralDelegate {
     ///   0x81 → 配对完成（随后 disconnect / 记耗时）
     private func handleStatusBytes(_ data: Data) {
         let hex = data.dkHex
-        for byte in [UInt8](data) {
-            // 记进本轮观察：全诊断靠它判断「车端到底回了 81 还是 20」。
-            roundStatus.append(String(format: "%02x", byte))
-            switch byte & 0xF0 {
-            case 0x40 where byte == 0x40:
-                sawPairRequest = true
-                log("← 状态字节 \(hex)：车端在要配对码")
-                if let code = outgoingPairCode ?? pairingCode {
-                    pairingState.receive(code: code, vin: pairingVIN)
-                }
-                writePairCodeBare(reason: "车端索取")
-            case 0x20:
-                log("← 状态字节 \(hex)：车端说这次配对没通过")
-                pairingState.failed(vin: pairingVIN)
-            case 0x10:
-                log("← 状态字节 \(hex)：配对窗口未开（或已复位）")
-            default:
-                if byte == 0x81 {
-                    log("← 状态字节 81：车端说配对完成，绑定应该已经建立")
-                    pairingState.paired(vin: pairingVIN)
-                    finishPairingDisplay()
-                } else {
-                    log("← 状态字节 \(hex)：短包，未识别")
-                }
+        // A status is one whole byte. Do not interpret bytes embedded in a
+        // truncated/unknown short packet as separate pairing events.
+        guard data.count == 1 else {
+            log("← 状态字节 \(hex)：非单字节状态，未识别")
+            return
+        }
+        roundStatus.append(hex)
+        switch SelfKeyFlowPolicy.pairingStatus(data) {
+        case .requestsCode:
+            sawPairRequest = true
+            log("← 状态字节 \(hex)：车端在要配对码")
+            if let code = outgoingPairCode ?? pairingCode {
+                pairingState.receive(code: code, vin: pairingVIN)
             }
+            writePairCodeBare(reason: "车端索取")
+        case .failed:
+            log("← 状态字节 \(hex)：车端说这次配对没通过")
+            pairingState.failed(vin: pairingVIN)
+        case .reset:
+            log("← 状态字节 \(hex)：配对窗口未开（或已复位）")
+        case .paired:
+            log("← 状态字节 81：车端说配对完成，绑定应该已经建立")
+            pairingState.paired(vin: pairingVIN)
+            finishPairingDisplay()
+        case .unknown:
+            log("← 状态字节 \(hex)：短包，未识别")
         }
     }
 
@@ -3439,23 +3606,24 @@ extension SelfKeyChannel: CBPeripheralDelegate {
             // FFE1 是官方 `parseStatusValue:` 分派的**状态**通道，不是数据通道。
             // 0x20 在官方语义里就是「这次配对没通过」，以前这里写成「链路就绪」，
             // 等于把车端唯一一句明确的否定回复当成了握手成功。
-            let first = data.first.map { String(format: "%02x", $0) } ?? "-"
-            switch first {
-            case "20":
+            // A multi-byte reply beginning with 81/40/20 is not an exact
+            // pairing status and must not clear a code, write one or fail it.
+            switch SelfKeyFlowPolicy.pairingStatus(data) {
+            case .failed:
                 log("← FFE1 \(data.dkHex)：车端报「配对未通过」（0x2X）")
-                roundStatus.append(first)
+                roundStatus.append(data.dkHex)
                 pairingState.failed(vin: pairingVIN)
-            case "10":
+            case .reset:
                 log("← FFE1 \(data.dkHex)：配对窗口未开（0x1X）")
-            case "40":
+            case .requestsCode:
                 log("← FFE1 \(data.dkHex)：车端在要配对码（0x4X）")
                 sawPairRequest = true
                 writePairCodeBare(reason: "FFE1 索取")
-            case "81":
+            case .paired:
                 log("← FFE1 \(data.dkHex)：车端报「配对完成」（0x81）")
                 pairingState.paired(vin: pairingVIN)
                 finishPairingDisplay()
-            default:
+            case .unknown:
                 log("← FFE1 \(data.dkHex)（状态字节，未识别）")
             }
             if let w = notifyWaiter { notifyWaiter = nil; w.resume() }

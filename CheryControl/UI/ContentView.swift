@@ -75,8 +75,6 @@ struct StudioTheme {
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("chery.supporterBoard.lastPresentedVersion") private var lastSupporterVersion = ""
-    @State private var showingVersionSupporters = false
     @StateObject private var quickActions = HomeQuickActionCoordinator.shared
     @State private var homeQuickAction: PreparedHomeQuickAction?
     private var installedIdentity: String {
@@ -94,6 +92,9 @@ struct ContentView: View {
             }
         }
         .tint(theme.accent)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { model.requestAutomaticRefresh() }
+        }
         .onReceive(quickActions.$pendingType) { type in
             guard type != nil, let entry = quickActions.take() else { return }
             Task {
@@ -121,22 +122,6 @@ struct ContentView: View {
             if let request = homeQuickAction {
                 Text("\(request.vehicle.name) · VIN 尾号 \(request.vehicle.shortVIN)")
             }
-        }
-        .sheet(isPresented: $showingVersionSupporters) {
-            NavigationStack {
-                SupporterBoardView().navigationTitle("打赏榜").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("完成") { showingVersionSupporters = false } }
-                    .onAppear { lastSupporterVersion = installedIdentity }
-            }
-        }
-        .task(id: "\(installedIdentity)-\(scenePhase)-\(model.isBusy)-\(model.alertMessage ?? "")-\(model.isDemo)") {
-            guard SupporterPresentationPolicy.shouldPresent(current: installedIdentity, lastPresented: lastSupporterVersion, isActive: scenePhase == .active, isBusy: model.isBusy, hasAlert: model.alertMessage != nil, isDemo: model.isDemo), !showingVersionSupporters else { return }
-            try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled, scenePhase == .active, !model.isBusy, model.alertMessage == nil,
-                lastSupporterVersion != installedIdentity else { return }
-            let root = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController
-            guard root?.presentedViewController == nil else { return }
-            showingVersionSupporters = true
         }
         .alert(
             "提示",
@@ -381,6 +366,7 @@ struct GarageView: View {
     @State private var showingNewMacro = false
     @State private var showHomeTopLayout = false
     @State private var showClimate = false
+    @State private var closureOperation: String?
     @State private var showLocation = false
     #if BLUETOOTH_KEYS_ENABLED
     @State private var showBluetoothKey = false
@@ -428,10 +414,11 @@ struct GarageView: View {
                             .padding(.bottom, 6)
                     }
 
-                    // One-Tap Scene Macros Strip (e.g. 冬季暖车 / 夏季降温 / 离车上锁)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(macroStore.macros) { macro in
+                    // One-Tap Scene Macros Strip (hidden completely when user has no macros)
+                    if !macroStore.macros.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(macroStore.macros) { macro in
                                 let isRunningThis = macroStore.runningMacroID == macro.id
                                 Button {
                                     if isRunningThis {
@@ -464,6 +451,23 @@ struct GarageView: View {
                                     )
                                     .shadow(color: theme.cardShadow, radius: 5, y: 2)
                                 }
+                                .contextMenu {
+                                    Button {
+                                        pendingMacro = macro
+                                    } label: {
+                                        Label("立即执行", systemImage: "play.fill")
+                                    }
+                                    Button {
+                                        editingMacro = macro
+                                    } label: {
+                                        Label("编辑组合", systemImage: "pencil")
+                                    }
+                                    Button(role: .destructive) {
+                                        macroStore.delete(macro.id)
+                                    } label: {
+                                        Label("删除组合", systemImage: "trash")
+                                    }
+                                }
                                 .disabled((controlsDisabled && !isRunningThis) || (macroStore.runningMacroID != nil && !isRunningThis))
                             }
 
@@ -477,10 +481,11 @@ struct GarageView: View {
                                     .background(theme.pillSurface, in: Circle())
                                     .overlay(Circle().stroke(theme.borderGradient, lineWidth: 1))
                             }
+                            }
+                            .padding(.horizontal, 18)
                         }
-                        .padding(.horizontal, 18)
+                        .padding(.bottom, 8)
                     }
-                    .padding(.bottom, 8)
 
                     // Bottom Glass Control Dock (3-Circle Hero + 3x2 Grid)
                     VStack(spacing: 16) {
@@ -501,7 +506,7 @@ struct GarageView: View {
 
                             Spacer()
 
-                            if car.isPureElectric || car.isQQ {
+                            if car.prefersClimateHomeControl {
                                 let airOn = model.snapshot.isAirOn == true
                                 DockHeroStartButton(
                                     title: airOn ? "关闭空调" : "开启空调",
@@ -586,28 +591,34 @@ struct GarageView: View {
                                 trigger(.windowClose)
                             }
 
-                            let trunkHold = !model.confirmAllActions
+                            let permissions = model.permissions(for: car)
+                            if permissions.allows("basic:tailgateOpen", vehicle: car) || permissions.allows("basic:tailgateClose", vehicle: car) {
                             DockGridButton(
-                                title: trunkHold ? "后备箱(长按)" : "开后备箱",
+                                title: car.isZhiyun && permissions.tailgateOpen != true && permissions.tailgateClose != true ? "后备箱解锁" : "尾门开关",
                                 icon: "car.rear",
                                 theme: theme,
                                 isActive: false,
                                 isLoading: model.activeAction == .tailgateOpen,
                                 disabled: controlsDisabled,
-                                requiresHold: trunkHold
+                                requiresHold: false
                             ) {
-                                trigger(.tailgateOpen, skipConfirm: trunkHold)
+                                if car.isZhiyun && permissions.tailgateOpen != true && permissions.tailgateClose != true {
+                                    sendConfigured(title: "后备箱解锁", action: "zhiyun:trunkUnlock", params: [:], for: car)
+                                } else { closureOperation = "tailgate" }
+                            }
                             }
 
+                            if permissions.allows(car.isZhiyun ? "zhiyun:sunroofOpen" : "sunroof", vehicle: car) {
                             DockGridButton(
-                                title: "开天窗",
+                                title: "天窗控制",
                                 icon: "sun.max",
                                 theme: theme,
                                 isActive: false,
                                 isLoading: false,
                                 disabled: controlsDisabled
                             ) {
-                                sendConfigured(title: "开天窗", action: "sunroof", params: ["skylightType": .string("1"), "controlType": .string("1")], for: car)
+                                closureOperation = "sunroof"
+                            }
                             }
 
                             DockGridButton(
@@ -652,6 +663,23 @@ struct GarageView: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: model.banner)
+        .onAppear { model.requestAutomaticRefresh() }
+        .confirmationDialog(closureOperation == "tailgate" ? "尾门控制" : "天窗控制", isPresented: Binding(get: { closureOperation != nil }, set: { if !$0 { closureOperation = nil } }), titleVisibility: .visible) {
+            if closureOperation == "tailgate", let car = model.selected {
+                if model.permissions(for: car).allows("basic:tailgateOpen", vehicle: car) {
+                    Button("打开尾门") { closureOperation = nil; trigger(.tailgateOpen) }
+                }
+                if model.permissions(for: car).allows("basic:tailgateClose", vehicle: car) {
+                    Button("关闭尾门") { closureOperation = nil; trigger(.tailgateClose) }
+                }
+            } else if let car = model.selected {
+                Button("打开天窗") { closureOperation = nil; sendSunroof("1", title: "打开天窗", car: car) }
+                Button("天窗通风") { closureOperation = nil; sendSunroof("2", title: "天窗通风", car: car) }
+                Button("关闭天窗") { closureOperation = nil; sendSunroof("0", title: "关闭天窗", car: car) }
+            }
+            Button("取消", role: .cancel) { closureOperation = nil }
+        } message: { Text("仅适用于车辆具备对应硬件及远控权限的情况；尾门解锁不等于电动开闭。") }
+
         .confirmationDialog(
             pendingConfirm.map { "确认\($0.title)？" } ?? "确认操作",
             isPresented: Binding(
@@ -754,6 +782,33 @@ struct GarageView: View {
             showHomeTopLayout = true
         }
 
+        HStack(spacing: 6) {
+            Image(systemName: model.isDemo ? "play.circle" : "cloud")
+            Text(model.isDemo ? "演示车况" : (model.snapshot.freshnessNotice ?? "云端车况 · 按车辆上报时间显示"))
+            Spacer(minLength: 0)
+        }
+        .font(.caption2)
+        .foregroundStyle(theme.secondaryText)
+        .padding(.horizontal, 18)
+        .padding(.top, 4)
+        #if BLUETOOTH_KEYS_ENABLED
+        #if DEBUG
+        HomeKeyConnectionNotice(vin: car.vin, theme: theme) {
+            showBluetoothKey = true
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 4)
+        #else
+        if !model.isDemo {
+            HomeKeyConnectionNotice(vin: car.vin, theme: theme) {
+                showBluetoothKey = true
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 4)
+        }
+        #endif
+        #endif
+
         // Hybrid electric strip OR EV CLTC/WLTC detail strip
         if model.snapshot.hasElectricEnergy && !car.isPureElectric {
             HybridElectricStrip(snapshot: model.snapshot, theme: theme)
@@ -773,24 +828,16 @@ struct GarageView: View {
             .padding(.top, 4)
         }
 
-        // Closure / Freshness warning badges if present
+        // Closure warning badge if present
         let closure = VehicleClosureStatus(snapshot: model.snapshot)
-        if closure.hasUnclosed || model.snapshot.freshnessNotice != nil {
+        if closure.hasUnclosed {
             HStack(spacing: 8) {
-                if closure.hasUnclosed {
-                    Label(closure.title, systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(theme.statusWarn)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(theme.statusWarn.opacity(0.14), in: Capsule())
-                }
-                if let notice = model.snapshot.freshnessNotice {
-                    Text(notice)
-                        .font(.system(size: 10))
-                        .foregroundStyle(theme.statusWarn)
-                        .lineLimit(1)
-                }
+                Label(closure.title, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(theme.statusWarn)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(theme.statusWarn.opacity(0.14), in: Capsule())
             }
             .padding(.horizontal, 18)
             .padding(.top, 5)
@@ -812,6 +859,16 @@ struct GarageView: View {
             updatedAt: model.snapshot.updatedAt,
             onCustomizeBadges: { showHomeTopLayout = true }
         )
+    }
+
+    private func sendSunroof(_ value: String, title: String, car: Vehicle) {
+        if car.isZhiyun {
+            let action = value == "0" ? "zhiyun:sunroofClose" : value == "2" ? "zhiyun:sunroofVent" : "zhiyun:sunroofOpen"
+            sendConfigured(title: title, action: action, params: [:], for: car)
+            return
+        }
+        let type = car.sunroofType ?? "0"
+        sendConfigured(title: title, action: "sunroof", params: ["skylightType": .string(type), "controlType": .string(value)], for: car)
     }
 
     private var controlsDisabled: Bool {
@@ -881,18 +938,9 @@ struct GarageView: View {
             Spacer()
 
             #if BLUETOOTH_KEYS_ENABLED
-            Button {
+            BluetoothKeyStatusButton(theme: theme) {
                 showBluetoothKey = true
-            } label: {
-                Image(systemName: "key.horizontal.fill")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(theme.primaryText.opacity(0.88))
-                    .frame(width: 34, height: 34)
-                    .background(theme.pillSurface, in: Circle())
-                    .overlay(Circle().stroke(theme.borderGradient, lineWidth: 1))
-                    .shadow(color: theme.cardShadow, radius: 6, y: 2)
             }
-            .accessibilityLabel("蓝牙钥匙")
             #endif
 
             // Quick Light/Dark Toggle
@@ -938,6 +986,100 @@ struct GarageView: View {
         Task { await model.performConfigured(control, expectedVehicleID: car.controlID) }
     }
 }
+
+#if BLUETOOTH_KEYS_ENABLED
+private struct BluetoothKeyStatusButton: View {
+    let theme: StudioTheme
+    let action: () -> Void
+    @ObservedObject private var channel = SelfKeyChannel.shared
+    @State private var pulse = false
+
+    private var isConnected: Bool { channel.isConnectionVerified }
+    private var isConnecting: Bool { !isConnected && channel.running }
+    private var isDaemon: Bool { !isConnected && !isConnecting && channel.daemonRunning }
+
+    private var tint: Color {
+        if isConnected { return theme.statusReady }
+        if isConnecting || isDaemon { return theme.accent }
+        return theme.tertiaryText
+    }
+
+    private var accessibilityStatus: String {
+        if isConnected { return "已连接" }
+        if isConnecting { return "连接中" }
+        if isDaemon { return "自动守护中" }
+        return "未连接"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                if isConnecting {
+                    Circle()
+                        .stroke(tint.opacity(pulse ? 0.0 : 0.72), lineWidth: 1.8)
+                        .frame(width: 34, height: 34)
+                        .scaleEffect(pulse ? 1.42 : 1.0)
+                } else if isDaemon {
+                    Circle()
+                        .stroke(tint.opacity(pulse ? 0.45 : 0.14), lineWidth: 1.4)
+                        .frame(width: 38, height: 38)
+                }
+
+                Image(systemName: isConnected ? "key.radiowaves.forward.fill" : "key.horizontal.fill")
+                    .font(.system(size: 13.5, weight: isConnected || isConnecting ? .semibold : .medium))
+                    .foregroundStyle(isConnected || isConnecting || isDaemon ? tint : theme.primaryText.opacity(0.86))
+                    .frame(width: 34, height: 34)
+                    .background(
+                        (isConnected || isConnecting || isDaemon)
+                            ? AnyShapeStyle(tint.opacity(isConnected ? (theme.isDark ? 0.24 : 0.18) : (theme.isDark ? 0.16 : 0.12)))
+                            : AnyShapeStyle(theme.pillSurface),
+                        in: Circle()
+                    )
+                    .overlay(
+                        Circle().stroke(
+                            (isConnected || isConnecting || isDaemon)
+                                ? AnyShapeStyle(tint.opacity(isConnected ? 0.85 : 0.6))
+                                : AnyShapeStyle(theme.borderGradient),
+                            lineWidth: isConnected ? 1.5 : 1.1
+                        )
+                    )
+                    .overlay(alignment: .topTrailing) {
+                        Circle()
+                            .fill(isConnected || isConnecting || isDaemon ? tint : theme.tertiaryText.opacity(0.75))
+                            .frame(width: 8, height: 8)
+                            .overlay(Circle().stroke(theme.background, lineWidth: 1.5))
+                            .offset(x: 0, y: 0)
+                    }
+                    .shadow(
+                        color: isConnected ? tint.opacity(0.45) : (isConnecting ? tint.opacity(0.28) : theme.cardShadow),
+                        radius: isConnected ? 9 : 6,
+                        y: isConnected ? 0 : 2
+                    )
+            }
+            .frame(width: 34, height: 34)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("蓝牙钥匙")
+        .accessibilityValue(accessibilityStatus)
+        .onAppear { updateAnimation() }
+        .onChange(of: isConnecting) { _, _ in updateAnimation() }
+        .onChange(of: isDaemon) { _, _ in updateAnimation() }
+    }
+
+    private func updateAnimation() {
+        pulse = false
+        if isConnecting {
+            withAnimation(.easeOut(duration: 1.15).repeatForever(autoreverses: false)) {
+                pulse = true
+            }
+        } else if isDaemon {
+            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+    }
+}
+#endif
 
 // MARK: - Tab 2: Vehicle Tools & Extended Controls
 
@@ -995,12 +1137,28 @@ struct VehicleTabView: View {
                             .overlay(RoundedRectangle(cornerRadius: 20).stroke(theme.borderGradient, lineWidth: 1))
                             .shadow(color: theme.cardShadow, radius: 10, y: 4)
 
+                            if car.isJetour && !model.isDemo {
+                                NavigationLink { JetourControlSettingsView(car: car) } label: {
+                                    Label("捷途车控密码", systemImage: "lock.shield")
+                                        .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                                }
+                                .background(theme.dockSurface, in: RoundedRectangle(cornerRadius: 16))
+                            }
+
                             // One-Tap Scene Macros Card
                             HStack {
                                 Text("一键组合场景")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(theme.secondaryText)
                                 Spacer()
+                                if macroStore.macros.isEmpty {
+                                    Button("恢复默认") {
+                                        macroStore.resetDefaults()
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(theme.secondaryText)
+                                    .padding(.trailing, 8)
+                                }
                                 Button {
                                     showingNewMacro = true
                                 } label: {
@@ -1012,6 +1170,13 @@ struct VehicleTabView: View {
                             .padding(.horizontal, 4)
 
                             VStack(spacing: 0) {
+                                if macroStore.macros.isEmpty {
+                                    Text("暂无一键组合，点击右上角「新建」或「恢复默认」。")
+                                        .font(.caption)
+                                        .foregroundStyle(theme.secondaryText)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 20)
+                                }
                                 ForEach(Array(macroStore.macros.enumerated()), id: \.element.id) { index, macro in
                                     let isRunning = macroStore.runningMacroID == macro.id
                                     HStack(spacing: 12) {
@@ -1047,11 +1212,25 @@ struct VehicleTabView: View {
                                         }
                                         .disabled(model.isBusy && !isRunning)
 
-                                        Button {
-                                            editingMacro = macro
-                                        } label: {
-                                            Image(systemName: "pencil.circle")
-                                                .foregroundStyle(theme.secondaryText)
+                                        HStack(spacing: 8) {
+                                            Button {
+                                                editingMacro = macro
+                                            } label: {
+                                                Image(systemName: "pencil")
+                                                    .font(.caption.weight(.semibold))
+                                                    .foregroundStyle(theme.secondaryText)
+                                                    .frame(width: 28, height: 28)
+                                                    .background(theme.tileSurface, in: Circle())
+                                            }
+                                            Button {
+                                                withAnimation { macroStore.delete(macro.id) }
+                                            } label: {
+                                                Image(systemName: "trash")
+                                                    .font(.caption.weight(.semibold))
+                                                    .foregroundStyle(.red)
+                                                    .frame(width: 28, height: 28)
+                                                    .background(Color.red.opacity(0.12), in: Circle())
+                                            }
                                         }
                                     }
                                     .padding(.horizontal, 16)
@@ -1244,6 +1423,7 @@ struct ProfileTabView: View {
     @AppStorage("chery.holdEngineControl") private var holdEngineControl = true
     @AppStorage("chery.holdUnlockControl") private var holdUnlockControl = true
     @AppStorage("chery.tyreUnit") private var tyreUnitRaw = TyrePressureUnit.bar.rawValue
+    @AppStorage("chery.showTyreTemperature") private var showTyreTemperature = true
     @AppStorage("chery.ownerNickname") private var ownerNickname = ""
     @State private var editingNickname = false
     @State private var nicknameDraft = ""
@@ -1442,6 +1622,12 @@ struct ProfileTabView: View {
 
                             Divider().overlay(theme.divider).padding(.leading, 16)
 
+                            Toggle("显示胎温", isOn: $showTyreTemperature)
+                                .font(.subheadline.weight(.medium))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 11)
+                            Divider().overlay(theme.divider).padding(.leading, 16)
+
                             VStack(alignment: .leading, spacing: 6) {
                                 Toggle("面容 / 设备密码二次验证", isOn: Binding(get: { controlAuthentication }, set: { value in
                                     guard !changingAuthentication else { return }
@@ -1562,8 +1748,8 @@ struct ProfileTabView: View {
                         Text("支持与交流")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(theme.secondaryText).padding(.horizontal, 4)
                         VStack(spacing: 0) {
-                            NavigationLink { SupporterBoardView().navigationTitle("打赏榜") } label: {
-                                StudioNavRow(icon: "heart.text.clipboard", iconBg: theme.accent, title: "打赏榜", subtitle: "感谢每一份支持 · 名单与用途公示", theme: theme)
+                            NavigationLink { VehicleReportsView() } label: {
+                                StudioNavRow(icon: "car.side", iconBg: theme.accent, title: "蓝牙钥匙实测库", subtitle: "查看车型、年款和配置，分享你的实测", theme: theme)
                             }
                             Divider().overlay(theme.divider).padding(.leading, 58)
                             NavigationLink { AuthorSponsorView() } label: {
@@ -1688,7 +1874,7 @@ private struct StudioFeatureTile: View {
     }
 }
 
-private struct StudioNavRow: View {
+struct StudioNavRow: View {
     let icon: String
     let iconBg: Color
     let title: String
@@ -2477,3 +2663,41 @@ private struct LocationSheet: View {
         }
     }
 }
+
+#if BLUETOOTH_KEYS_ENABLED
+/// Read-only status. Remote controls keep their existing execution path.
+private struct HomeKeyConnectionNotice: View {
+    let vin: String
+    let theme: StudioTheme
+    let openKey: () -> Void
+    @ObservedObject private var channel = SelfKeyChannel.shared
+
+    var body: some View {
+        if channel.vehicleVIN == vin && (channel.running || channel.daemonRunning) {
+            Button(action: openKey) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: channel.isConnectionVerified
+                          ? "key.radiowaves.forward.fill" : "antenna.radiowaves.left.and.right")
+                        .foregroundStyle(channel.isConnectionVerified ? theme.statusReady : theme.accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(channel.userStatusTitle)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.primaryText)
+                        Text("近场钥匙连接 · 远程按钮仍使用网络")
+                            .font(.caption2)
+                            .foregroundStyle(theme.secondaryText)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                        .foregroundStyle(theme.secondaryText)
+                }
+                .padding(10)
+                .background(theme.tileSurface, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("查看数字钥匙连接进度")
+        }
+    }
+}
+#endif

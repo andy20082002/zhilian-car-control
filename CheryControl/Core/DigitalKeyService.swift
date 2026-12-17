@@ -7,18 +7,25 @@ import Security
 
 /// 领料（00 初始化 / 35 查询 / 31 领取）要用的互操作参数。
 ///
-/// 这四个值（服务地址、AppId、应用指纹、请求体 AES 密钥）原本是写死在源码里的
-/// 字面量。12-05 打开发行包时发现它们原封不动出现在 `strings` 输出里——等于把
-/// 「这个请求该怎么拼」连着密钥一起白送出去，对照源码就能自己造请求。
+/// 服务地址、AppId、应用指纹、请求体 AES 密钥这四项是**应用级**常量，
+/// 与原客户端一致，不含任何账号令牌或设备私钥 —— 它们只说明「请求该怎么拼」，
+/// 拿到它们也换不到别人的钥匙（真正的门是账号登录态与车端归属）。
 ///
-/// 现在改为随蓝牙钥匙配置一起，经 AES-GCM 加密下发（见 `DKProfile`），
-/// 源码与发行包里都不再保留明文。代价是：没有换到过配置的设备根本拼不出请求，
-/// 领料仍需合法官方账号、互操作配置及车辆授权。
+/// 12-05 曾把它们挪到服务端加密下发，代价是没换到过配置的设备连请求都拼不出来；
+/// 12-07 取消授权码之后，这条下发链路上游没了，于是回归常量，
+/// 由 `DKProfileStore` 派生的配置只覆盖车型相关内容。
 enum DigitalKeyConstants {
     /// 本机身份私钥、授权材料、开通会话三者分开存放，互不覆盖。
     static let identityNamespace = "cn.local.CheryControl.digitalkey.identity.v1"
     static let authorizedNamespace = "cn.local.CheryControl.digitalkey.authorized.v1"
     static let provisioningService = "cn.local.CheryControl.digitalkey.provisioning.v1"
+
+    /// 与原客户端一致的固定互操作参数。不是账号令牌，也不是设备私钥。
+    static let endpoint = URL(string: "https://cloudrivechery.mychery.com/cheryAppData/DKtrans/business")!
+    static let appID = "9b1668a095ad05c7"
+    static let applicationFingerprint = "C029D143F038AFACE6085CAAAF9AA0C6FE25E2AC"
+    /// "1234567887654321" 的 16 字节
+    static let parameterKey = Data("1234567887654321".utf8)
 
     /// 解出来的一组互操作参数。
     struct ProvisioningEndpoint: Sendable {
@@ -29,44 +36,42 @@ enum DigitalKeyConstants {
     }
 
     enum ConfigError: LocalizedError, Sendable {
-        case missingProfile
         case incomplete(String)
 
         var errorDescription: String? {
             switch self {
-            case .missingProfile:
-                return "请先保存当前车辆的本地蓝牙配置。"
             case .incomplete(let what):
-                return "本地配置缺少\(what)，请按自己的合法互操作配置补全。"
+                return "钥匙服务参数里缺少\(what)。这是应用级常量，说明当前安装包不完整，请换一份安装包重试。"
             }
         }
     }
 
     /// 从当前配置里取四个参数。
     ///
-    /// Only the selected VIN's server-authorized configuration may supply these
-    /// parameters. Old caches, another VIN and development constants are not used.
+    /// 优先用本车连接资料派生的那份；资料还没齐时退回内置互操作常量。
+    /// 这四项都是应用级参数，与账号、车辆无关，不构成「谁的钥匙」。
     static func resolve(vin: String) async throws -> ProvisioningEndpoint {
-        guard let profile = DKProfileStore.authorizedProfile(vin: vin) else { throw ConfigError.missingProfile }
-        return try make(from: profile)
+        if let profile = DKProfileStore.profile(vin: vin) {
+            return try make(from: profile)
+        }
+        return ProvisioningEndpoint(
+            url: endpoint,
+            appID: appID,
+            fingerprint: applicationFingerprint,
+            transportKey: parameterKey)
     }
 
     private static func make(from p: DKProfile) throws -> ProvisioningEndpoint {
         guard let url = URL(string: p.apiBase + p.apiPath), url.host != nil else {
             throw ConfigError.incomplete("服务地址")
         }
-        guard !p.appId.isEmpty else { throw ConfigError.incomplete("AppId") }
-        guard let fingerprint = p.dkFingerprint, !fingerprint.isEmpty else {
-            throw ConfigError.incomplete("应用指纹")
-        }
-        guard let text = p.dkParamKey,
-              let key = Data(base64Encoded: text),
-              key.count == 16 else {
-            throw ConfigError.incomplete("请求密钥")
-        }
+        let appID = p.appId.isEmpty ? Self.appID : p.appId
+        let fingerprint = (p.dkFingerprint?.isEmpty == false ? p.dkFingerprint! : applicationFingerprint)
+        let key = p.dkParamKey.flatMap { Data(base64Encoded: $0) }.flatMap { $0.count == 16 ? $0 : nil }
+            ?? parameterKey
         return ProvisioningEndpoint(
             url: url,
-            appID: p.appId,
+            appID: appID,
             fingerprint: fingerprint,
             transportKey: key)
     }
@@ -106,9 +111,11 @@ public final class DigitalKeyService: ObservableObject {
     private var clientPhone = ""
     private var clientVIN = ""
 
+    /// 只校验「本车连接资料齐不齐」和「当前选的车有没有变」。
+    /// 授权码已取消，这里不再有任何凭证判断。
     private func requireAuthorization(vin: String, boundClient: Bool = false) -> Bool {
         guard KeyAccessGate.unlocked(vin: vin) else {
-            message = "请先在数字钥匙页面完成这台手机与当前车辆的授权。"
+            message = "本车连接资料还不完整，请先在数字钥匙页补全本车标识。"
             return false
         }
         guard !boundClient || clientVIN == vin else {
@@ -213,6 +220,72 @@ public final class DigitalKeyService: ObservableObject {
         } catch {
             message = Self.explain(error)
         }
+    }
+
+    // MARK: - 37 车辆蓝牙标识（只读）
+
+    /// 37 只取「本车原始蓝牙 ID」，不下发钥匙、不改动发放状态。
+    /// 它解决的是「车辆列表没带 bleMac」这一类卡点，替代让用户手工抄 MAC。
+    enum VehicleLookupError: LocalizedError {
+        case notSignedIn
+        case notRegistered
+        case sessionMismatch
+        case noIdentifierReturned
+
+        var errorDescription: String? {
+            switch self {
+            case .notSignedIn:
+                return "本机没有可用的登录态，先回主界面刷新一次车辆列表。"
+            case .notRegistered:
+                return "这台手机还没登记过钥匙（缺 00 会话）。先在「检查与领取钥匙」完成一次，再来补全资料。"
+            case .sessionMismatch:
+                return "本机保存的开通会话属于另一个账号或设备，先清理开通会话再试。"
+            case .noIdentifierReturned:
+                return "奇瑞返回了车辆信息，但没有可用的原始蓝牙 ID（bleMac 为空或格式不符）。"
+            }
+        }
+    }
+
+    /// 按 VIN 向奇瑞领料服务查本车原始蓝牙 ID（operation 37）。
+    ///
+    /// 与领料共用同一套登录态和加密下发参数；只做一次查询并返回归一化的
+    /// 十二位十六进制，不写任何缓存——写不写由调用方决定。
+    public func fetchVehicleBLEIdentifier(vin: String) async throws -> String {
+        guard let session = try KeychainStore.loadActiveCherySession() else {
+            throw VehicleLookupError.notSignedIn
+        }
+        let token = session.sdk["sdk_token"]?.text ?? ""
+        let dtsp = session.sdk["dtspUserId"]?.text ?? ""
+        guard token.count > 20, !dtsp.isEmpty else { throw VehicleLookupError.notSignedIn }
+        let credentials = try IngeekProvisioningCredentials(
+            phone: session.phone, dtspUserID: dtsp, sdkToken: token)
+        let endpoint = try await DigitalKeyConstants.resolve(vin: vin)
+        let configuration = try IngeekProvisioningConfiguration(
+            endpoint: endpoint.url, appID: endpoint.appID,
+            transportKey: endpoint.transportKey, applicationFingerprint: endpoint.fingerprint)
+        let cached = try DigitalKeySessionStore.load()
+        let client: IngeekProvisioningClient
+        do {
+            client = try IngeekProvisioningClient(
+                configuration: configuration,
+                session: cached,
+                credentials: cached == nil ? nil : credentials,
+                persistSession: { value in try DigitalKeySessionStore.save(value) })
+        } catch let error as IngeekProvisioningError {
+            if case .bindingMismatch = error { throw VehicleLookupError.sessionMismatch }
+            throw error
+        }
+        let record: IngeekVehicleInfoRecord
+        do {
+            record = try await client.vehicleInfo(vin: vin)
+        } catch let error as IngeekProvisioningError {
+            if case .notInitialized = error { throw VehicleLookupError.notRegistered }
+            throw error
+        }
+        guard let raw = record.bleMAC ?? record.bleIdentifier else {
+            throw VehicleLookupError.noIdentifierReturned
+        }
+        return raw
     }
 
     private func apply(_ status: IngeekProvisioningStatus) {

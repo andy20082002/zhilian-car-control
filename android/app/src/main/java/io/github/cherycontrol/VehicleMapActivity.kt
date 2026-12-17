@@ -79,7 +79,7 @@ class VehicleMapActivity: Activity() {
   recenterButton=ui.action("回到车辆") {recenter()};actions.addView(recenterButton,LinearLayout.LayoutParams(0,-2,1f));ui.gap(actions,10)
   navigationButton=ui.action("打开导航") {navigate()};actions.addView(navigationButton,LinearLayout.LayoutParams(0,-2,1f));footer.addView(actions);root.addView(footer)
   setContentView(root);root.requestApplyInsets();setControls()
-  if(!Regex("[A-HJ-NPR-Z0-9]{17}").matches(vin) || provider !in setOf("chery","zhiyun","qq")) {showFailure("无法读取此车辆位置","请返回车库重新选择车辆。");return}
+  if(!Regex("[A-HJ-NPR-Z0-9]{17}").matches(vin) || provider !in setOf("chery","jetour","qq")) {showFailure("无法读取此车辆位置","请返回车库重新选择车辆。");return}
   prepareMap()
  }
  private fun keyConfigured()=runCatching {WebMapPolicy.configuration(webKey,serviceHost);true}.getOrDefault(false)
@@ -177,7 +177,7 @@ class VehicleMapActivity: Activity() {
      val service=VehicleProviders.service(this,provider);check(service.restore()) {"请先返回 App 登录"}
      val owner=service.accountTag();if(account!=null) check(owner==account) {"账号已变化，请返回车库"};account=owner
      val car=service.vehicles().singleOrNull {it.optString("vin")==vin} ?: error("车辆不属于当前账号")
-     check((provider=="chery" && car.optString("platform") in setOf("0","1","2")) || (provider=="qq" && car.optString("platform")=="qq")) {"当前车辆平台暂不支持位置查询"}
+     check((provider in setOf("chery","jetour") && car.optString("platform") in setOf("0","1","2")) || (provider=="qq" && car.optString("platform")=="qq")) {"当前车辆平台暂不支持位置查询"}
      val point=service.mapLocation(vin)
      check(VehicleProviders.active(this)==provider && service.accountTag()==owner && WidgetStore.currentAccount(this,provider)==owner) {"账号已变化，请返回车库"}
      point

@@ -28,6 +28,7 @@ class QQVehicleService(private val store: CredentialStore,config: Config,transpo
   require(sms) {"QQ 仅支持图片验证后的短信登录"}
   try {operation(false) {client.loginQQSMS(phone,secret);store.write("qq.session",client.exportSession().toJson())}}
   catch(e: QQLoginException) {throw QQLoginException(e.code,LoginRequestFailure.sanitize(e.serverMessage).replace(phone,"[手机号]").replace(secret,"[验证码]"))}
+  catch(e: CheryException) {if(e.kind=="authentication" || (e.kind=="http" && e.code=="401"))throw IllegalStateException("QQ验证码登录被服务器拒绝（HTTP 401），尚未建立新登录态；请核对登录协议，不是登录后过期。",e);throw e}
  }
  override fun imageChallenge(phone: String)=operation(false) {client.qqImageChallenge(phone)}
  override fun sms(phone: String,slider: JSONObject?) {require(slider?.keys()?.asSequence()?.toSet()==setOf("imageCode"));try {operation(false) {client.sendQQSMS(phone,slider!!.getString("imageCode"))}} catch(e: QQLoginException) {throw QQLoginException(e.code,LoginRequestFailure.sanitize(e.serverMessage).replace(phone,"[手机号]").replace(slider!!.getString("imageCode"),"[图片答案]"))}}

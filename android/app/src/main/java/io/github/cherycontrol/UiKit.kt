@@ -19,18 +19,18 @@ import android.widget.*
 /** Shared native design tokens and accessible controls, matching the iOS garage. */
 class UiKit(val context: Context) {
     val light get()=when(context.getSharedPreferences("appearance",Context.MODE_PRIVATE).getString("displayMode","system")) {"light"->true;"dark"->false;else->context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK != android.content.res.Configuration.UI_MODE_NIGHT_YES}
-    val bg get()=if(light) 0xFFEEF1F5.toInt() else 0xFF222428.toInt()
-    val card get()=if(light) Color.WHITE else 0xFF2C2F34.toInt()
-    val tileSurface get()=if(light) 0xFFF4F6F9.toInt() else 0xFF34373D.toInt()
-    val border get()=if(light) 0x14000000 else 0x24FFFFFF
-    val ready get()=if(light) 0xFF1FAD6B.toInt() else 0xFF3DD994.toInt()
-    val mint get()=if(context.getSharedPreferences("appearance",Context.MODE_PRIVATE).contains("accent")) AppTheme.color(context) else if(light) 0xFF2E73EB.toInt() else 0xFF7AD6FA.toInt()
+    val bg get()=if(light) 0xFFF4F6FA.toInt() else 0xFF0E1117.toInt()
+    val card get()=if(light) Color.WHITE else 0xFF181D26.toInt()
+    val tileSurface get()=if(light) 0xFFF3F5F9.toInt() else 0xFF212835.toInt()
+    val border get()=if(light) 0x10000000 else 0x1EFFFFFF
+    val ready get()=if(light) 0xFF17A866.toInt() else 0xFF34D399.toInt()
+    val mint get()=if(context.getSharedPreferences("appearance",Context.MODE_PRIVATE).contains("accent")) AppTheme.color(context) else if(light) 0xFF2563EB.toInt() else 0xFF60A5FA.toInt()
     val accentSurface get()=Color.rgb((Color.red(card)*.84+Color.red(mint)*.16).toInt(),(Color.green(card)*.84+Color.green(mint)*.16).toInt(),(Color.blue(card)*.84+Color.blue(mint)*.16).toInt())
     val accentText get()=if(ThemeRGB.usesDarkText(String.format("%06X",mint and 0xFFFFFF))) Color.BLACK else Color.WHITE
-    val secondary get()=if(light) 0xFF68717E.toInt() else 0xFFACB0B7.toInt()
-    val white get()=if(light) 0xFF1A1F26.toInt() else Color.rgb(245,247,246)
-    val orange get()=if(light) 0xFFA85B13.toInt() else Color.rgb(255,191,119)
-    val red get()=if(light) 0xFFC63E45.toInt() else Color.rgb(255,144,144)
+    val secondary get()=if(light) 0xFF647082.toInt() else 0xFF94A3B8.toInt()
+    val white get()=if(light) 0xFF111827.toInt() else Color.rgb(245,247,250)
+    val orange get()=if(light) 0xFFD97706.toInt() else Color.rgb(251,191,36)
+    val red get()=if(light) 0xFFDC2626.toInt() else Color.rgb(248,113,113)
     fun dp(n: Int)=(context.resources.displayMetrics.density*n).toInt()
     fun column()=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
     fun row()=LinearLayout(context).apply { orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL }
@@ -61,9 +61,32 @@ class UiKit(val context: Context) {
         cornerRadii=floatArrayOf(r,r,r,r,0f,0f,0f,0f)
         if(border!=Color.TRANSPARENT) setStroke(dp(1),border)
     }
-    fun panel(padding: Int=16,color: Int=card,radius: Int=16)=column().apply {
+    fun skyBackdrop(): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM,
+        if(light) intArrayOf(0xFFCCE2FA.toInt(), 0xFFE3EFFC.toInt(), bg)
+        else intArrayOf(0xFF12233E.toInt(), 0xFF10192A.toInt(), bg)
+    )
+    fun plateBadge(plate: String, electric: Boolean): TextView {
+        val clean = plate.replace("·", "").replace(" ", "")
+        val isGreen = electric || clean.length >= 8
+        val display = if(clean.length >= 3) clean.substring(0, 2) + "·" + clean.substring(2) else clean
+        val bgGrad = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            if(isGreen) intArrayOf(0xFFDCFCE7.toInt(), 0xFF34D399.toInt())
+            else intArrayOf(0xFF2563EB.toInt(), 0xFF1D4ED8.toInt())
+        ).apply {
+            cornerRadius = dp(5).toFloat()
+            setStroke(dp(1), if(isGreen) 0x55166534 else 0x99FFFFFF.toInt())
+        }
+        return text(display, 10.5f, if(isGreen) 0xFF064E3B.toInt() else Color.WHITE, true).apply {
+            background = bgGrad
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            maxLines = 1
+        }
+    }
+    fun panel(padding: Int=16,color: Int=card,radius: Int=20)=column().apply {
         background=shape(color,radius,border);setPadding(dp(padding),dp(padding),dp(padding),dp(padding));clipToOutline=true
-        if(light) elevation=dp(2).toFloat()
+        if(light) elevation=dp(3).toFloat()
     }
     fun space(parent: LinearLayout,height: Int) {parent.addView(View(context),LinearLayout.LayoutParams(1,dp(height)))}
     fun gap(parent: LinearLayout,width: Int) {parent.addView(View(context),LinearLayout.LayoutParams(dp(width),1))}
@@ -111,8 +134,9 @@ class UiKit(val context: Context) {
         interactive(this,enabled,click)
         contentDescription="$title，$subtitle"
     }
-    fun fitSystemBars(activity: Activity,view: View) {
-        activity.window.statusBarColor=bg;activity.window.navigationBarColor=bg
+    fun fitSystemBars(activity: Activity,view: View,transparentTop: Boolean=false) {
+        activity.window.statusBarColor=if(transparentTop) Color.TRANSPARENT else bg
+        activity.window.navigationBarColor=bg
         val flags=android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         activity.window.decorView.systemUiVisibility=if(light)activity.window.decorView.systemUiVisibility or flags else activity.window.decorView.systemUiVisibility and flags.inv()
         if(android.os.Build.VERSION.SDK_INT>=30) {

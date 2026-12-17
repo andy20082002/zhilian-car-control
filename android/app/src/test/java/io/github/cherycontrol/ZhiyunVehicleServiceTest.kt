@@ -12,6 +12,8 @@ class ZhiyunVehicleServiceTest {
   override fun write(name: String,value: String?) {if(rejectMarker && name=="zhiyun.ticket") error("disk failure");if(value==null) values.remove(name) else values[name]=value}
  }
  private inner class Fake: HTTPTransport {
+  var permissionBody=JSONObject()
+  var submitted=JSONObject()
   var controls=0;var lose=false;var expired=false;var wrongSeq=false;var result="0";var deviceRequired=false
   var door="0";var engine="0";var air="0";var applyCommands=false;var sunroofType: Int?=null
   val calls=mutableListOf<String>();val codes=mutableListOf<String>()
@@ -22,7 +24,7 @@ class ZhiyunVehicleServiceTest {
    return when(type) {
     "900"->reply(JSONObject().put("vehicleList",org.json.JSONArray().put(JSONObject().put("vin",vin).put("typeDesc","测试车型").put("engineType","2").put("airType",1).put("sunroofType",sunroofType))))
     "911"->reply(JSONObject().put("vin",vin).put("seq",if(wrongSeq) "other" else "original").put("result",result).put("doorLock",door).put("engineState",engine).put("airState",air).put("mileageSurplus",400).put("electricitySurplus",75).put("electricitymileage",80).put("time","vehicle-time").put("systemDatetime","server-time"))
-    "970"->{controls++
+    "970"->{controls++;submitted=j.getJSONObject("data")
      if(applyCommands) {
       val d=j.getJSONObject("data");val p=d.getJSONObject("paras")
       when(d.getString("instruction")) {"1104"->door=p.optString("0002");"1103"->engine=p.optString("0002");"1105"->air=p.optString("0002")}
@@ -30,7 +32,8 @@ class ZhiyunVehicleServiceTest {
      if(lose) throw java.io.IOException("synthetic drop");reply(JSONObject().put("result",1).put("seq","original"))}
     "921"->{codes.add(j.getJSONObject("data").getString("validateCode"));reply(JSONObject())}
     "105"->if(deviceRequired) HTTPResponse(200,"""{"resultCode":"0843"}""") else HTTPResponse(200,"""{"resultCode":"0200","globalId":"fresh-token"}""")
-    "920","107","108","972"->reply(JSONObject())
+    "972"->reply(permissionBody)
+    "920","107","108"->reply(JSONObject())
     else->throw AssertionError(type)
    }
   }
@@ -87,7 +90,7 @@ class ZhiyunVehicleServiceTest {
   assertEquals(0,fake.controls);assertNull(v.pending)
  }
  @Test fun configuredSunroofLostResponseBlocksResendAfterRestart() {
-  val store=Store();val fake=Fake().apply {sunroofType=1;lose=true};val v=ZhiyunVehicleService(store,fake)
+  val store=Store();val fake=Fake().apply {sunroofType=1;permissionBody=grants();lose=true};val v=ZhiyunVehicleService(store,fake)
   val c=ConfiguredControl(title="天窗",action="zhiyun:sunroofOpen")
   assertThrows(ZhiyunException::class.java) {v.submitConfigured(c,vin)}
   assertEquals("zhiyun:sunroofOpen",v.pending!!.action)
@@ -98,5 +101,63 @@ class ZhiyunVehicleServiceTest {
   val store=Store();val fake=Fake();val v=ZhiyunVehicleService(store,fake)
   assertThrows(IllegalStateException::class.java) {v.submitConfigured(ConfiguredControl(title="后备箱",action="zhiyun:trunkUnlock"),vin)}
   assertTrue("972" in fake.calls);assertEquals(0,fake.controls);assertNull(v.pending)
+ }
+
+ private fun grants(open:Int=0,close:Int=0,unlock:Int=0,roof:Int=1)=JSONObject("""
+  {"authoriy":{"children":[{"id":"2","state":"1","children":[
+    {"id":205,"state":1,"children":[{"id":20502,"state":$unlock}]},
+    {"id":207,"state":1,"children":[{"id":20701,"state":$open},{"id":20702,"state":$close}]},
+    {"id":209,"state":$roof}
+  ]}]}}
+ """)
+ @Test fun unlockNeverGrantsPoweredMovement() {
+  val fake=Fake().apply {permissionBody=grants(unlock=1)}
+  val service=ZhiyunVehicleService(Store(),fake)
+  val profile=VehiclePermissionProfile.from(service.vehicles().single(),fake.permissionBody)
+  assertTrue(profile.trunkUnlock)
+  assertEquals("后备箱解锁",profile.tailgateTitle)
+  for(action in listOf("electricTailgateOpen","electricTailgateClose")) {
+   assertThrows(IllegalStateException::class.java) {service.submitConfigured(ConfiguredControl(title="尾门",action="zhiyun:$action"),vin)}
+  }
+  assertEquals(0,fake.controls)
+  assertNull(service.pending)
+  service.submitConfigured(ConfiguredControl(title="后备箱解锁",action="zhiyun:trunkUnlock"),vin)
+  assertEquals("1106",fake.submitted.getString("instruction"))
+ }
+ @Test fun tailgateDirectionsAreIndependentAndReceiptsSurviveRestart() {
+  for(open in listOf(0,1)) {
+   val store=Store()
+   val fake=Fake().apply {permissionBody=grants(open,1-open)}
+   val service=ZhiyunVehicleService(store,fake)
+   val a=ConfiguredControl(title="开",action="zhiyun:electricTailgateOpen")
+   val b=ConfiguredControl(title="关",action="zhiyun:electricTailgateClose")
+   assertThrows(IllegalStateException::class.java) {service.submitConfigured(if(open==1)b else a,vin)}
+   assertNull(service.pending)
+   service.submitConfigured(if(open==1)a else b,vin)
+   assertEquals(1,fake.controls)
+   assertEquals("1108",fake.submitted.getString("instruction"))
+   assertEquals(open,fake.submitted.getJSONObject("paras").getInt("3023"))
+   val restored=ZhiyunVehicleService(store,fake)
+   assertEquals("success",restored.receipt(false).status)
+   assertNull(restored.pending)
+  }
+ }
+ @Test fun sunroofPermissionRecheckedAndDirectionsMatch() {
+  for((direction,expected) in mapOf("Open" to 1,"Vent" to 2,"Close" to 0)) {
+   val fake=Fake().apply {sunroofType=0;permissionBody=grants()}
+   val service=ZhiyunVehicleService(Store(),fake)
+   val control=ConfiguredControl(title="天窗",action="zhiyun:sunroof$direction")
+   val car=service.vehicles().single()
+   assertTrue(VehiclePermissionProfile.from(car,fake.permissionBody).allows(control))
+   fake.permissionBody=grants(roof=0)
+   assertThrows(IllegalStateException::class.java) {service.submitConfigured(control,vin)}
+   assertEquals(0,fake.controls)
+   assertNull(service.pending)
+   fake.permissionBody=grants()
+   service.submitConfigured(control,vin)
+   assertEquals("1109",fake.submitted.getString("instruction"))
+   assertEquals(expected,fake.submitted.getJSONObject("paras").getInt("3017"))
+   assertEquals(0,fake.submitted.getJSONObject("paras").getInt("3026"))
+  }
  }
 }

@@ -2,9 +2,9 @@ import CheryVehicleSDK
 import Foundation
 
 public enum VehicleProvider: String, CaseIterable, Sendable {
-    case chery, zhiyun, qq
+    case chery, zhiyun, qq, jetour
     public var title: String {
-        switch self { case .chery: return "奇瑞汽车"; case .zhiyun: return "智云互联"; case .qq: return "奇瑞 QQ" }
+        switch self { case .chery: return "奇瑞汽车"; case .zhiyun: return "智云互联"; case .qq: return "奇瑞 QQ"; case .jetour: return "捷途汽车" }
     }
 }
 

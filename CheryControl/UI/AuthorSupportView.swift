@@ -66,7 +66,6 @@ struct AuthorSponsorView: View {
                 }.buttonStyle(.borderedProminent)
                 Text("完全自愿，金额随心，不影响任何功能使用。")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                NavigationLink { SupporterBoardView() } label: { Label("查看赞助公示", systemImage: "heart.text.clipboard") }
                 Link("查看 GitHub 赞助说明", destination: AuthorDestinations.sponsorSource).font(.footnote)
             }.padding(24)
         }

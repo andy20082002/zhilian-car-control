@@ -840,7 +840,7 @@ public final class IngeekVendorBridge: ObservableObject {
     /// 直接加密通信，不必再弹框、再输码。
     public func runOfficialPairPath(vin: String, bleIdSuffix: String = "") async {
         guard KeyAccessGate.unlocked(vin: vin) else {
-            officialNote = "请先完成本机与当前车辆的钥匙授权。"
+            officialNote = "本车连接资料还不完整，请先补全本车标识。"
             return
         }
         guard !busy else { return }
@@ -921,7 +921,7 @@ public final class IngeekVendorBridge: ObservableObject {
     /// 全程只扫不收，不占用链路、不弹系统框。
     public func runPairCodeProbe() async {
         guard let vin = DKProfileStore.active?.vin, KeyAccessGate.unlocked(vin: vin) else {
-            officialNote = "请先完成本机与当前车辆的钥匙授权。"
+            officialNote = "本车连接资料还不完整，请先补全本车标识。"
             return
         }
         officialPairCode = nil
@@ -1063,7 +1063,7 @@ public final class IngeekVendorBridge: ObservableObject {
     /// 材料、bleId、会话密钥全由 SDK 自己组。只连不改任何状态，不消耗领料配额。
     public func connectVehicle(vin: String, bleIdSuffix: String = "", autoMode: Bool = false) async {
         guard KeyAccessGate.unlocked(vin: vin) else {
-            note("请先完成本机与当前车辆的钥匙授权。")
+            note("本车连接资料还不完整，请先补全本车标识。")
             return
         }
         if SelfKeyChannel.shared.daemonRunning {
@@ -1078,8 +1078,8 @@ public final class IngeekVendorBridge: ObservableObject {
         if DKProfileStore.active?.vin != vin {
             note("· 换取钥匙配置…")
             let ok = await DKProfileStore.ensure(vin: vin)
-            if !ok && DKProfileStore.strictMode {
-                note("✗ 没有可用钥匙配置，终止连接（严格模式）")
+            if !ok {
+                note("✗ 本车连接资料不完整，广播名拼不出来，终止连接")
                 busy = false
                 return
             }
@@ -1268,7 +1268,7 @@ public final class IngeekVendorBridge: ObservableObject {
 
     public func startAutoConnect(vin: String, bleIdSuffix: String = "") {
         guard KeyAccessGate.unlocked(vin: vin) else {
-            note("未完成本机授权，自动连接不启动。")
+            note("本车连接资料不完整，自动连接不启动。")
             return
         }
         // 自研常驻在跑时，车端只认一条链路，SDK 再起一份只会互相踢。
@@ -1329,7 +1329,7 @@ public final class IngeekVendorBridge: ObservableObject {
         }
     }
 
-    /// 检查当前车辆的本地配置。
+    /// 按本车已核实的资料准备连接参数（本地派生，不联网）。
     private static func prepareProfile(vin: String, bridge: IngeekVendorBridge?) async {
         let ok = await DKProfileStore.ensure(vin: vin)
         if ok {
@@ -1337,14 +1337,12 @@ public final class IngeekVendorBridge: ObservableObject {
             bridge?.note("· 钥匙配置已就绪，本车广播名 \(name)")
         } else {
             let why = DKProfileStore.lastFailure ?? "未知原因"
-            bridge?.note("⚠️ 钥匙配置不可用（\(why)）")
-            if DKProfileStore.strictMode {
-                bridge?.note("· 缺少本地配置，不尝试连接。")
-            }
+            bridge?.note("⚠️ 本车连接资料不完整（\(why)）")
+            bridge?.note("· 不会尝试连接，请先在数字钥匙页补全本车标识")
         }
     }
 
-    /// 登录态里的 token。服务端靠它判断这个账号对该 VIN 有没有钥匙授权。
+    /// 登录态里的 token（领料 00 需要它换 Authorization）。
     nonisolated static func currentAccessToken() -> String? {
         guard let session = (try? KeychainStore.loadActiveCherySession()) ?? nil else { return nil }
         if case .string(let t)? = session.app["accessToken"], !t.isEmpty { return t }
@@ -1700,32 +1698,59 @@ public final class IngeekVendorBridge: ObservableObject {
 
     /// 扫几秒，拿附近 CHR 设备的信号强度。只读。
     private static func probeSignal(seconds: Double) async -> [(String, Int)] {
-        await withCheckedContinuation { continuation in
-            let probe = BleProbe()
-            probeKeeper = probe
-            probe.scan(seconds: seconds) { list in
-                probeKeeper = nil
-                continuation.resume(returning: list)
+        await probeSignalResult(seconds: seconds).devices
+    }
+
+    private static func probeSignalResult(seconds: Double) async -> CheryDeviceScanResult {
+        guard !Task.isCancelled else { return CheryDeviceScanResult(failure: .cancelled) }
+        // A second scan must not replace the only strong reference to a first
+        // probe and leave its checked continuation suspended forever.
+        guard probeKeeper == nil else { return CheryDeviceScanResult(failure: .busy) }
+        let id = UUID()
+        let probe = BleProbe()
+        probeKeeper = probe
+        probeID = id
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                probe.scanResult(seconds: seconds) { result in
+                    if probeID == id { probeKeeper = nil; probeID = nil }
+                    continuation.resume(returning: result)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                guard probeID == id else { return }
+                probeKeeper?.cancel()
             }
         }
     }
 
     /// 探测对象必须有人持有，否则会被提前释放、回调永不触发。
-    private nonisolated(unsafe) static var probeKeeper: BleProbe?
+    private static var probeKeeper: BleProbe?
+    private static var probeID: UUID?
 
     /// 扫出附近所有 CHR 设备，按信号强度排序。
     ///
-    /// 给内测者「挑自己那台车」用：每台车的广播名后缀都不一样，
-    /// 站在自己车边时，列表里最强的那台就是自己的车。
+    /// 给用户核实本车广播后选择；附近车辆可能同场广播，
+    /// 信号最强不能证明车辆归属，不能据此自动登记或连接。
     /// 扫描期间会暂停常驻扫描，避免两个 central 抢蓝牙。
     public static func scanCheryDevices(seconds: Double = 5) async -> [(name: String, rssi: Int)] {
-        NearbyKeeper.shared.pause()
-        defer { NearbyKeeper.shared.resume() }
-        let raw = await probeSignal(seconds: seconds)
-        return raw
-            .filter { $0.0.uppercased().hasPrefix("CHR") }
-            .map { (name: $0.0.uppercased(), rssi: $0.1) }
-            .sorted { $0.rssi > $1.rssi }
+        await scanCheryDevicesResult(seconds: seconds).devices
+    }
+
+    /// A bounded, passive scan with a reason for permission/power failures.
+    /// This never loads the vendor SDK, registers a device or connects to BLE.
+    public static func scanCheryDevicesResult(seconds: Double = 5) async -> CheryDeviceScanResult {
+        guard probeKeeper == nil else { return CheryDeviceScanResult(failure: .busy) }
+        guard !Task.isCancelled else { return CheryDeviceScanResult(failure: .cancelled) }
+        let resumeNearby = NearbyKeeper.shared.scanning && autoEnabled
+        if resumeNearby { NearbyKeeper.shared.pause() }
+        defer {
+            // A single passive scan must not start an inactive nearby loop or
+            // restore one that the user switched off while the scan was open.
+            if resumeNearby && autoEnabled { NearbyKeeper.shared.resume() }
+        }
+        return await probeSignalResult(seconds: seconds)
     }
 
     /// SK 状态码里 0/1/3001 都表示「未开始 / 未连上」，其余视为已进入连接流程。
@@ -3943,7 +3968,6 @@ public final class IngeekVendorBridge: ObservableObject {
     /// 之后几秒——正是 `openDigitalKey` 返回、局部变量 `vehicle` 被释放的时刻。
     ///
     /// SDK 的 `vehicleDictionary` 会把 `[vin: vehicle]` 记下来（日志里能看到
-    /// `<YOUR_VIN> = "<IngeekVehicleProperty: 0x1280131b0>"`），
     /// 但那份引用不是强引用，网络回调一进来就是野指针。所以这里永久持有，
     /// 宁可漏几十字节内存。
     private static var retainedObjects: [AnyObject] = []
@@ -4573,7 +4597,6 @@ public final class IngeekVendorBridge: ObservableObject {
             // 车型编码必须是 `JX63_KP02`，之前填的 T1G_SQRF4J16C_7DCT_China_Comfortable_TigerFace 是错的。
             //
             // 两条独立证据：
-            //   ① op 96 queryVehicleModel 服务器回答：{"vehicleModel":"JX63_KP02","vin":"<YOUR_VIN>"}
             //   ② car-manage/list 的 customerData 里 modelCode = "JX63_KP02"
             //
             // 而 T1G_SQRF4J16C_7DCT_China_Comfortable_TigerFace 是 `vehicleTypeOutSideCode`
@@ -4648,10 +4671,6 @@ public enum IngeekVendorConstants {
     /// 当前生效的下发配置。`nil` 表示还没换到（冷启动第一秒，或拉取失败）。
     private static var live: DKProfile? { DKProfileStore.active }
 
-    /// 严格模式下拿不到配置就返回空串 —— 广播名拼不出来，扫描永远匹配不上，
-    /// 功能等于关闭。这是分享版的保护：别人没有授权账号就换不到配置。
-    private static var strict: Bool { DKProfileStore.strictMode }
-
     // MARK: 兜底值（只在自己调试、且服务端不可达时生效）
     //
     // 发行版一律为空：厂商 SDK 不进包（见 ops/ios.sh 的 inject_vendor），
@@ -4671,52 +4690,9 @@ public enum IngeekVendorConstants {
     private static let fallbackAPIPath = "/cheryAppData/DKtrans/business"
     #endif
 
-    /// 这个账号在这台车上那把钥匙的 keyId。
-    ///
-    /// 来源：op 35 queryKeyStatus 返回体解密——
-    /// `{"keyId":"<YOUR_AUTHORIZED_KEY_ID>","type":2,"roleId":"ea49a72e…","needUpdate":0,"status":2}`
-    /// `type=2` 是 LIMITED（受限/分享钥匙），跟 11-28 官方只读诊断里的
-    /// 「记录类型 2=LIMITED、车主手机号匹配 0 条、接收手机号匹配 1 条」完全一致。
-    ///
-    /// 换了 4 组 deviceId / taUUID 去查，返回的 keyId 始终是这一个——
-    /// 说明它是**账号级**的（一个账号在这台车上只有一把），不随设备变化。
-    /// 发行版为空，正常从 `live?.keyId`（服务端下发）取。
-    #if DIST_BUILD
     private static let fallbackKeyID = ""
-    #else
-    private static let fallbackKeyID = ""
-    #endif
-
-    /// 本机 TA 的设备公钥（`teeUUID`），从 12-02 那次 op 01 的明文报文里抓出来的。
-    ///
-    /// 只在运行时取不到 `IngeekTAManager.ta.teeId` 时兜底用。它不是随便编的：
-    /// 服务器就是拿它加密 op 31 返回的钥匙材料（`resData.encKey` 头部 `INGEEK`），
-    /// 对应私钥在 SDK 手里。所以对这台设备这个值是真有效的，换设备就会失效。
-    ///
-    /// 发行版为空：这段公钥直接暴露「服务器按哪把 TA 公钥封装材料」这条线索，
-    /// 而发行版根本不走 dlopen 的 SDK，取不到也不需要兜底。
-    #if DIST_BUILD
     public static let teeUUIDFallback = ""
-    #else
-    public static let teeUUIDFallback = ""
-    #endif
 
-    /// 车端 BLE 广播名的后缀（12 位十六进制）。
-    ///
-    /// 实车广播名 = `bleNamePrefix`(CHR) + 这个后缀。SDK 的连接流程是：
-    ///   期望名 = "CHR" + bleId，扫描到同名的外围才发起连接。
-    /// 之前我们拿 vin 当 bleId（因为 checkBleId: 无映射时直接回退 vin），
-    /// 于是期望名成了 "CHR<YOUR_OWN_VALUE>"，永远匹配不上。
-    ///
-    /// 值来源：官方 App 那次 iOS 系统配对弹窗（"CHR" + 12 位后缀）。
-    /// 具体值已迁到服务端 ops/dk-profiles.json，源码与二进制里都不再保留。
-    ///
-    /// ## 12-03 起这个值改由服务端按 VIN 下发
-    ///
-    /// 12-03 起这个值**只从服务端下发**，源码与二进制里都不再保留明文。
-    ///
-    /// 拿不到配置时这里是空串：广播名拼不出来 → 扫描永不匹配 → 功能自然关闭。
-    /// 这正是分享版需要的效果——别人拿到包也没有那条能连上车的名字。
     private static let fallbackBleSuffix = ""
 
     // MARK: 对外（优先下发配置）
@@ -4733,13 +4709,13 @@ public enum IngeekVendorConstants {
 
     public static var bleNameSuffix: String {
         if let s = live?.bleSuffix, !s.isEmpty { return s }
-        return strict ? "" : fallbackBleSuffix
+        return fallbackBleSuffix
     }
 
-    /// 车端完整广播名。严格模式下没有配置返回空串（永不可匹配）。
+    /// 车端完整广播名。没有资料时返回空串（永不可匹配），绝不拿 VIN 现编。
     public static var bleFullName: String {
         if let p = live, !p.bleSuffix.isEmpty { return p.bleFullName }
-        return strict ? "" : ("CHR" + fallbackBleSuffix)
+        return fallbackBleSuffix.isEmpty ? "" : ("CHR" + fallbackBleSuffix)
     }
 
     /// RSSI 连接阈值，随配置下发（远端可调，不必发版）。

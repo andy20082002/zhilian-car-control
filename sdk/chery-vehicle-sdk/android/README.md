@@ -1,4 +1,4 @@
-# Android / Kotlin 0.15.1
+# Android / Kotlin 0.10.1
 
 新增 [STSP平台2车况、权限、常用控制与原始指令实验入口](../docs/stsp.md)，新增控制尚未实车验证。
 
@@ -101,28 +101,17 @@ Android 本地扩展：DTSP 控制在发送前同样调用 beforeSubmit，空 se
 
 宿主继续保留 beforeSubmit 和原票据保护等本地扩展。新增 DTSPWakeupException / DTSPParameterException，用于区分 616 云端唤醒拒绝、DTSP 业务 401 参数错误与 HTTP 401 认证失效；控制提交超时至少 60 秒，空调只继承当前车辆实际返回的 airType。这是本工作区与 iOS 宿主对齐的本地扩展，不声称是上游发行版的新增 API。0.8.1 上游的严格 codeMsg 回执保留逻辑不改写。
 
-### 独立座椅加热与通风
+## 小程序登录测试通道
 
-```kotlin
-client.controls.seat(JSONObject().put("mSeatHeating", "2"), vin, allowUnverified = true)
-client.controls.seat(JSONObject().put("pSeatAiry", "0"), vin, allowUnverified = true)
-```
+构造 `CheryClient(..., loginChannel = CheryLoginChannel.MINI_PROGRAM)` 后，`sendSmsCode` / `loginSms` 使用 source=21 的纯 JSON 协议；验证码保持字符串，支持前导零。不支持密码登录。会话新增可选 auth_channel，禁止跨通道导入；旧会话仍按 App 通道处理。认证失败不会自动重放或刷新，需重新登录。客户端的 App 网关读取会使用此通道，无真实车辆验证，调用方应将会话与 App 通道分开存储，并共享未确认指令日志。
 
-座椅档位使用字符串。前排及第二排为 `0`～`3`，第三排 `thrLeftSeatHeating/Airy`、`thrRightSeatHeating/Airy` 为 `0`～`4`；`0` 表示关闭。至少提供一个座椅字段，空请求或只有 `times` 的请求会拒绝。可选 `times` 必须是正整数。
+## 0.11.0 同步
 
-- NTSP：保留既有 `seatControl` 格式并校验档位。
-- DTSP：将 `m/p/bl/bm/brSeatHeating/Airy` 映射到既有 `airState` 座椅加热／通风字段；可选 `times` 映射为 `airTime`。不会补空调开关字段；第三排及未知字段拒绝。
-- STSP：加热映射 `SEAT_HEATING` 及五座 `LEFTHEAT/RIGHTHEAT/BACKLEFTHEAT/BACKMIDDLEHEAT/BACKRIGHTHEAT`，单座关闭使用扩展值 `8`；只有五座全部显式为 `0` 时使用父指令 `value=2`、无扩展。前排通风映射 `SEAT_VEN` 和 `LEFTBLOW/RIGHTBLOW`，关闭仍为父指令 `value=1` 加扩展值 `8`。不混发加热与通风，不支持后排通风、第三排或 `times`，这些参数明确拒绝。
+新增跨平台座椅、命名 STSP 功能、车辆健康与告警归一化；保留本地 App / 小程序登录通道和原回执保护。命名功能在发送前严格验证参数，不接入蓝牙 SDK。
 
-这些映射仅经过离线协议测试；是否配备相应座椅功能及实车执行结果仍需验证。
+## 0.12.0 滑块验证
 
-### 开发版 STSP 常用控制与能力判断
+`SliderSession(phone)` 配合 `SliderCaptchaDialog.show` 展示官方页面，由用户手动验证；成功后调用 `sendSmsCodeWithSlider`，会在发送前消费一次证明。会话不落盘、不记录日志，取消/过期不发送，失败不自动重放。宿主需要 AndroidX WebKit，模块已声明传递依赖。
 
-现有命名控制入口增加 `find_car`、`sunroof`、`charge_start_stop_control`、`steering_wheel_control`，并保留独立 `seat` 控制。参数、类型和限制见[统一映射表](../docs/stsp.md#开发版常用控制)。本版尚未实车验证。能力查询使用 permissions 的原始 STSP funs 结果，纯解析入口与三态语义见[能力视图](../docs/vehicle-capabilities.md#stsp-功能清单与能力视图)；功能列出不等于账号授权、物理硬件或可执行。
-
-新增开发版[26项STSP高级功能](../docs/stsp-features.md)，六端使用相同feature与参数。显式提交复用原STSP鉴权、VIN校验和回执；未进行实车验证。特别注意：charge_limit及关闭预约分支可能切换到即刻充电，charging_flap是充电口盖而非对外放电。
-
-新增开发版[胎压告警与低压电瓶解析](../docs/vehicle-health.md)：四轮压力/温度、协议隔离的告警枚举、三态聚合及可选电瓶字段绑定。当前未确认通用12V云端字段，默认电瓶值保持unknown；不从电压估算百分比，不混用动力电池SOC。原始车况和summary保持不变。
-
-
-可选无 WebView 验证：见[六端接入及自托管部署](../docs/browserless-captcha.md)。此功能需显式配置；原人工滑块接口继续可用。
+## 0.13.0
+默认使用轻量腾讯滑块页面，保留官方页面选项。来源及随机 nonce 双重校验，凭证限次使用。App 仅在明确要求验证时展示。

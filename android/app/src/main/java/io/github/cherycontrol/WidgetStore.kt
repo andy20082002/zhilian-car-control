@@ -33,6 +33,7 @@ class WidgetStore(context: Context): WidgetJournal {
         const val DEMO_ACCOUNT="debug-widget-demo"
         fun demo(context: Context)=context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0 && context.getSharedPreferences("widget_debug",Context.MODE_PRIVATE).getBoolean("enabled",false)
         fun currentAccount(context: Context,provider: String=VehicleProviders.active(context)): String? {
+            if(provider=="jetour") return JetourVehicleService.storedAccount(SecureStore(context))
             if(provider=="qq") {
                 val session=SecureStore(context).read("qq.session")?.let(io.github.cheryvehiclesdk.Session::fromJson) ?: return null
                 return if(session.app.optString("accessToken").isBlank() || session.phone.isBlank()) null else "qq:"+AppUpdateProtocol.digest(session.phone.toByteArray())
@@ -50,7 +51,7 @@ class WidgetStore(context: Context): WidgetJournal {
             val phone=j.optString("phone");return if(phone.isBlank()) null else AppUpdateProtocol.digest(phone.toByteArray())
         }
         fun pending(context: Context): io.github.cheryvehiclesdk.CommandTicket? {
-            val key=if(demo(context) && VehicleProviders.active(context)=="chery") "demo.ticket" else if(VehicleProviders.active(context)=="zhiyun") "zhiyun.ticket" else if(VehicleProviders.active(context)=="qq") "qq.ticket" else "ticket"
+            val key=if(demo(context) && VehicleProviders.active(context)=="chery") "demo.ticket" else if(VehicleProviders.active(context)=="jetour") "jetour.ticket" else if(VehicleProviders.active(context)=="zhiyun") "zhiyun.ticket" else if(VehicleProviders.active(context)=="qq") "qq.ticket" else "ticket"
             return SecureStore(context).read(key)?.let(VehicleService::decodeTicket)
         }
         fun ids(context: Context)=VehicleWidgetProvider.providers.flatMap {AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context,it)).toList()}.toIntArray()

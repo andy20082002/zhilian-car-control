@@ -99,6 +99,24 @@ final class IngeekProvisioningTests: XCTestCase {
         XCTAssertEqual(records.last?.authorization,"synthetic-auth-2")
         XCTAssertFalse(String(describing:records.last!).contains("synthetic-auth"))
     }
+    /// 35/31 复用初始化时留存的令牌，因此必须能就地轮换；账号或目标身份变化则必须拒绝。
+    func testCredentialRotationKeepsBindingAndRejectsDifferentAccount() async throws {
+        let (identity,_) = try identity()
+        let http = ProvisioningHTTPFake([try response(authorization:"synthetic-auth-1"),
+                                         try response(["status":1,"keyId":"synthetic-key"],authorization:"synthetic-auth-1")])
+        let client = try IngeekProvisioningClient(configuration:config(),transport:http)
+        _ = try await client.initialize(for:identity,credentials:credentials())
+        // 换手机号属于另一个账号，绑定不一致必须拒绝且不改变后续请求用的令牌。
+        var rejected = false
+        do { try await client.updateCredentials(credentials(phone:"11111111111",token:"other-token")) }
+        catch IngeekProvisioningError.bindingMismatch { rejected = true }
+        XCTAssertTrue(rejected)
+        try await client.updateCredentials(credentials(token:"rotated-token"))
+        _ = try await client.keyStatus(vin:vin)
+        let (headers,_) = await http.requestAt(1)
+        XCTAssertEqual(headers["App-Token"],"rotated-token")
+        XCTAssertEqual(headers["Authorization"],"synthetic-auth-1")
+    }
     func testInitializationTimeoutCannotRepeatEvenAfterRestore() async throws {
         let (identity,_) = try identity(); let http = ProvisioningHTTPFake([])
         let client = try IngeekProvisioningClient(configuration:config(),transport:http)
@@ -233,6 +251,50 @@ final class IngeekProvisioningTests: XCTestCase {
         }
         _ = otherIdentity
     }
+    /// Operation 37 is a read-only identifier query: exact wire format, no stage change.
+    func testVehicleInfoOperation37ReadsIdentifierWithoutTouchingStage() async throws {
+        let (identity,_) = try identity()
+        let http = ProvisioningHTTPFake([
+            try response(authorization:"synthetic-auth-1"),
+            try response(["vin":vin,"bleId":"f1c2a5d21287","bleMac":"F1:C2:A5:D2:12:87",
+                          "bleSn":"SN-1","factoryNo":"F-1","keyFactor":"synthetic-factor"])])
+        let client = try IngeekProvisioningClient(configuration:config(),transport:http)
+        _ = try await client.initialize(for:identity,credentials:credentials())
+        let record = try await client.vehicleInfo(vin:vin)
+        XCTAssertEqual(record.vin,vin)
+        XCTAssertEqual(record.bleMAC,"F1C2A5D21287")
+        XCTAssertEqual(record.bleIdentifier,"F1C2A5D21287")
+        XCTAssertEqual(record.serial,"SN-1")
+        XCTAssertEqual(record.factoryNumber,"F-1")
+        XCTAssertTrue(record.hasKeyFactor)
+        XCTAssertFalse(record.description.contains("F1C2A5D21287"))
+        let (headers,envelope,parameters) = try await requestParameters(http,1)
+        XCTAssertEqual(envelope["operation"] as? String,"37")
+        XCTAssertNil(envelope["publicData"])
+        XCTAssertEqual(parameters.count,1)
+        XCTAssertEqual(parameters["vin"] as? String,vin)
+        XCTAssertEqual(headers["Authorization"],"synthetic-auth-1")
+        XCTAssertEqual(headers["AppId"],"synthetic-app")
+        let status = await client.status()
+        XCTAssertEqual(status.stage,"ready")
+    }
+
+    func testVehicleInfoRequiresSessionAndRejectsForeignVIN() async throws {
+        let (identity,_) = try identity()
+        let http = ProvisioningHTTPFake([try response(authorization:"synthetic-auth-1"),
+            try response(["vin":otherVIN,"bleMac":"F1:C2:A5:D2:12:87"])])
+        let client = try IngeekProvisioningClient(configuration:config(),transport:http)
+        do { _ = try await client.vehicleInfo(vin:vin); XCTFail("must require operation 00") }
+        catch let error as IngeekProvisioningError {
+            if case .notInitialized = error {} else { XCTFail("unexpected \(error)") }
+        }
+        _ = try await client.initialize(for:identity,credentials:credentials())
+        do { _ = try await client.vehicleInfo(vin:vin); XCTFail("must reject another vehicle") }
+        catch let error as IngeekProvisioningError {
+            if case .bindingMismatch = error {} else { XCTFail("unexpected \(error)") }
+        }
+    }
+
     private func der(_ tag: UInt8, _ data: Data) -> Data {
         let size = data.count
         let length = size < 128 ? Data([UInt8(size)]) : size < 256 ? Data([0x81,UInt8(size)]) : Data([0x82,UInt8(size >> 8),UInt8(size & 255)])

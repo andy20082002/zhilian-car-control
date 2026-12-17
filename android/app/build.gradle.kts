@@ -31,12 +31,13 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 1_000_049
-        versionName = "0.5.6"
+        versionCode = 1_000_076
+        versionName = "0.5.29"
         resValue("string", "vehicle_sdk_version", bundledVehicleSDKVersion)
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
+    sourceSets["main"].java.srcDir("src/noBle/java")
     sourceSets["test"].resources.srcDir("../../sdk/chery-vehicle-sdk/android/src/main/assets")
     sourceSets["test"].resources.srcDir("../../sdk/chery-vehicle-sdk/android/src/test/resources")
     signingConfigs {

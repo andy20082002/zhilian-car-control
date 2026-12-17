@@ -15,7 +15,7 @@ class DTSPReceiptMessageTest {
  @Test fun unknownTypesAndOtherVehicleOrSequenceCannotLeakMessages() {
   for(value in listOf<Any>(123,JSONObject.NULL,JSONObject(),JSONArray())) assertEquals("",DTSP.receipt(body().put("codeMsg",value),ticket).message)
   assertEquals("",DTSP.receipt(body().apply {remove("codeMsg")},ticket).message)
-  assertEquals("",DTSP.receipt(body().put("vin","LVVTEST0000000002"),ticket).message)
+  assertEquals("",DTSP.receipt(body().put("vin","LBBBBBBBBBBBBBBBB"),ticket).message)
   assertEquals("",DTSP.receipt(body().put("seq","other"),ticket).message)
  }
 }

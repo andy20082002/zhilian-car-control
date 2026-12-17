@@ -9,10 +9,11 @@ object WidgetRefreshSchedule {
  fun ensure(c: Context) {
   val scheduler=c.getSystemService(JobScheduler::class.java)
   if(WidgetStore.ids(c).isEmpty()) {scheduler.cancel(ID);return}
-  if(scheduler.getPendingJob(ID)!=null) return
+  val interval=WidgetRefreshTiming.periodicMillis(c.getSharedPreferences("widget_refresh",0).getLong("seconds",60L))
+  if(scheduler.getPendingJob(ID)?.intervalMillis==interval) return
   scheduler.schedule(JobInfo.Builder(ID,ComponentName(c,WidgetRefreshJob::class.java))
    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true)
-   .setBackoffCriteria(15*60*1000L,JobInfo.BACKOFF_POLICY_EXPONENTIAL).setPeriodic(30*60*1000L,10*60*1000L).build())
+   .setBackoffCriteria(15*60*1000L,JobInfo.BACKOFF_POLICY_EXPONENTIAL).setPeriodic(interval,minOf(10*60*1000L,interval/3)).build())
  }
 }
 class WidgetRefreshRestoreReceiver: BroadcastReceiver() {
@@ -26,11 +27,22 @@ class WidgetRefreshJob: JobService() {
   VehicleExecution.executor.execute {
    var retry=false
    try {
-    val provider=VehicleProviders.active(this);val account=WidgetStore.currentAccount(this,provider)
-    if(account!=null && !stop.get()) {
-     val service=VehicleProviders.service(this,provider)
-     WidgetFollow.apply(this)
-     val store=WidgetStore(this)
+    retry=WidgetBackgroundRefresh.run(this) {stop.get()}
+   } catch(_: Exception) {retry=true}
+   finally {runCatching {VehicleWidgetProvider.renderAll(this)};if(!stop.get()) jobFinished(p,retry)}
+  };return true
+ }
+ override fun onStopJob(p: JobParameters): Boolean {stopped.set(true);return true}
+}
+object WidgetBackgroundRefresh {
+ fun run(c:Context,stopped:()->Boolean):Boolean {
+  var retry=false
+  try {
+    val provider=VehicleProviders.active(c);val account=WidgetStore.currentAccount(c,provider)
+    if(account!=null && !stopped()) {
+     val service=VehicleProviders.service(c,provider)
+     WidgetFollow.apply(c)
+     val store=WidgetStore(c)
      val source=object: WidgetReadOnlySource {
       override fun restore()=service.restore()
       override fun account()=service.accountTag()
@@ -38,15 +50,14 @@ class WidgetRefreshJob: JobService() {
       override fun vehicles()=service.vehicles().map {it.optString("vin")}.toSet()
       override fun state(vin: String)=service.state(vin)
      }
-     retry=WidgetRefreshPass.run(WidgetStore.ids(this).toList().mapNotNull {runCatching {store.read(it)}.getOrNull()}.filter {WidgetFollow.matches(it,WidgetFollow.target(this))},provider,account,source,
-      {stop.get()}, {VehicleProviders.active(this)==provider && WidgetStore.currentAccount(this,provider)==account},store::read,store::replace)
+     retry=WidgetRefreshPass.run(WidgetStore.ids(c).toList().mapNotNull {runCatching {store.read(it)}.getOrNull()}.filter {WidgetFollow.matches(it,WidgetFollow.target(c))},provider,account,source,
+      {stopped()}, {VehicleProviders.active(c)==provider && WidgetStore.currentAccount(c,provider)==account},store::read,store::replace)
 
     }
-   } catch(_: Exception) {retry=true}
-   finally {runCatching {VehicleWidgetProvider.renderAll(this)};if(!stop.get()) jobFinished(p,retry)}
-  };return true
+  } catch(_:Exception) {retry=true}
+  finally {runCatching {VehicleWidgetProvider.renderAll(c)}}
+  return retry
  }
- override fun onStopJob(p: JobParameters): Boolean {stopped.set(true);return true}
 }
 object WidgetFreshness {
  fun expired(snapshot: org.json.JSONObject,now: Long=System.currentTimeMillis()): Boolean {val at=snapshot.optLong("_widgetFetchedAt",0);return at<=0 || now-at>=60*60*1000L}

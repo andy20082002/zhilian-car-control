@@ -36,6 +36,11 @@ internal object DTSP {
             else -> throw CheryException("unsupported")
         }
         if(p.keys().asSequence().any { it !in allowed }) throw CheryException("unsupported")
+        // Some DTSP vehicles reject a switch-only shutdown with business code 401.
+        if (action == "air" && b.opt("airState") == 0) {
+            if (!b.has("airTemperature")) b.put("airTemperature", "24")
+            if (!b.has("airTime")) b.put("airTime", "10")
+        }
         return Pair("/cheryAppControl/vehicleRemoteControl/vehicleCommand/$suffix",b)
     }
     fun receipt(body: Any?,t: CommandTicket): CommandResult {

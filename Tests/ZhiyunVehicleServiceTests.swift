@@ -34,6 +34,8 @@ private actor ZWire: HTTPTransport {
     var challenge = false
     var airType = "1"
     var sunroofType = "1"
+    var roofAllowed = false
+    func allowRoof() { roofAllowed = true }
     var trunkAllowed = false
     func configureExtras(sunroofType: String = "1", trunkAllowed: Bool = false) { self.sunroofType = sunroofType; self.trunkAllowed = trunkAllowed }
     init(_ store: ZMemory) { self.store = store }
@@ -54,7 +56,7 @@ private actor ZWire: HTTPTransport {
         case "972":
             let leaf: JSON = .object(["id": .number(20502), "state": .number(trunkAllowed ? 1 : 0)])
             let node: JSON = .object(["id": .number(205), "state": .number(1), "children": .array([leaf])])
-            let parent: JSON = .object(["id": .number(2), "state": .number(1), "children": .array([node])])
+            let parent: JSON = .object(["id": .number(2), "state": .number(1), "children": .array([node, .object(["id": .number(209), "state": .number(roofAllowed ? 1 : 0)])])])
             response = .object(["resultCode": .string("0200"), "data": .object(["authoriy": .object(["children": .array([parent])])])])
         case "105":
             response = challenge ? .object(["resultCode": .string("0843"), "resultMsg": .string("需要设备验证")]) : .object(["resultCode": .string("0200"), "globalId": .string("new-z-session")])
@@ -84,6 +86,7 @@ final class ZhiyunVehicleServiceTests: XCTestCase {
 
     func testConfiguredRoofPassesActualTypeAndRestoresOriginalReceipt() async throws {
         let store = ZMemory(), wire: ZWire; wire = ZWire(store)
+        await wire.allowRoof()
         let service = try ZhiyunVehicleService(store: store, transport: wire)
         _ = try await service.restore()
         let ticket = try await service.submitConfigured(.init(title: "天窗通风", action: "zhiyun:sunroofVent"), vin: zVIN)

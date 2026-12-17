@@ -78,7 +78,7 @@ final class PairingAttempt: NSObject, ObservableObject, CBCentralManagerDelegate
     func begin(expectedName: String = "", vin: String = "") {
         guard !running else { return }
         guard KeyAccessGate.unlocked(vin: vin) else {
-            status = "请先完成本机与当前车辆的钥匙授权。"
+            status = "本车连接资料还不完整，请先补全本车标识。"
             report = status
             return
         }

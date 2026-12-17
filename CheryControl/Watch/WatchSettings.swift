@@ -59,10 +59,10 @@ struct WatchComplicationHelpView: View {
             Section("在手表上添加") {
                 step("1", title: "先同步车辆", detail: "在手机登录并选择车辆，打开手表 App，确认概览里已有车况。")
                 step("2", title: "编辑当前表盘", detail: "按住表盘，轻点“编辑”，轻扫到“复杂功能”。")
-                step("3", title: "选择智联车控", detail: "轻点一个支持的位置，选择“智联车控”，按下数码表冠保存。")
+                step("3", title: "选择奇瑞车控", detail: "轻点一个支持的位置，选择“奇瑞车控”，按下数码表冠保存。")
             }
             Section("在 iPhone 上添加") {
-                Text("也可以打开系统 Watch App，在“我的手表”中选择当前表盘，在复杂功能位置选择“智联车控”。")
+                Text("也可以打开系统 Watch App，在“我的手表”中选择当前表盘，在复杂功能位置选择“奇瑞车控”。")
                 Text("本 App 提供组件内容；实际放在哪个表盘、哪个位置，需要在系统表盘编辑中选择。")
                     .font(.footnote).foregroundStyle(.secondary)
             }

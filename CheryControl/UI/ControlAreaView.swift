@@ -27,14 +27,23 @@ struct ControlAreaView: View {
             .map { ConfiguredControl(title: $0.title, action: "basic:" + $0.rawValue) }
 
         let extras: [ConfiguredControl] = car.isZhiyun
-            ? ["zhiyun:trunkUnlock", "zhiyun:sunroofOpen", "zhiyun:sunroofVent", "zhiyun:sunroofClose"]
+            ? ["zhiyun:trunkUnlock", "zhiyun:electricTailgateOpen", "zhiyun:electricTailgateClose", "zhiyun:sunroofOpen", "zhiyun:sunroofVent", "zhiyun:sunroofClose"]
                 .map { ConfiguredControl(title: ControlLibrary.title($0), action: $0) }
             : ControlLibrary.definitions(for: car)
                 .map { ConfiguredControl(title: car.isSTSP && $0.0 == "air" ? "空调温度与开关" : $0.1.label, action: $0.0) }
 
+        let tailored = extras.flatMap { item -> [ConfiguredControl] in
+            guard ["sunroof", "tailgate"].contains(item.action) else { return [item] }
+            let choices: [(String, String)] = item.action == "sunroof" ? [("1", "打开天窗"), ("0", "关闭天窗"), ("2", "天窗通风")] : [("1", "打开尾门"), ("0", "关闭尾门")]
+            return choices.map { value, title in
+                var params: [String: JSON] = ["controlType": .string(value)]
+                if item.action == "sunroof" { params["skylightType"] = .string(car.sunroofType ?? "0") }
+                return ConfiguredControl(title: title, action: item.action, parameters: params)
+            }
+        }
         let pages = car.isQQ ? [ConfiguredControl(title: "预约充电", action: ConfiguredControl.qqChargingPageAction)] : []
 
-        return (common + extras + pages).filter { item in
+        return (common + tailored + pages).filter { model.permissions(for: car).allows($0.action, vehicle: car) }.filter { item in
             searchText.isEmpty ||
             item.title.localizedCaseInsensitiveContains(searchText) ||
             ControlCategory.category(for: item.action).title.localizedCaseInsensitiveContains(searchText)
@@ -113,7 +122,7 @@ struct ControlAreaView: View {
                                     // Level 2: Action Grid
                                     if !collapsedCategories.contains(category) {
                                         LazyVGrid(columns: gridColumns, spacing: 10) {
-                                            ForEach(items, id: \.action) { item in
+                                            ForEach(items) { item in
                                                 if item.opensQQChargeSchedule {
                                                     NavigationLink {
                                                         QQChargingView(car: car)
@@ -360,10 +369,19 @@ struct ControlLibraryView: View {
     private var items: [ConfiguredControl] {
         let common = VehicleAction.allCases.filter { ControlLibrary.allows("basic:" + $0.rawValue, vehicle: car) }.map { ConfiguredControl(title: $0.title, action: "basic:" + $0.rawValue) }
         let extras = car.isZhiyun
-            ? ["zhiyun:trunkUnlock", "zhiyun:sunroofOpen", "zhiyun:sunroofVent", "zhiyun:sunroofClose"].map { ConfiguredControl(title: ControlLibrary.title($0), action: $0) }
+            ? ["zhiyun:trunkUnlock", "zhiyun:electricTailgateOpen", "zhiyun:electricTailgateClose", "zhiyun:sunroofOpen", "zhiyun:sunroofVent", "zhiyun:sunroofClose"].map { ConfiguredControl(title: ControlLibrary.title($0), action: $0) }
             : ControlLibrary.definitions(for: car).map { ConfiguredControl(title: car.isSTSP && $0.0 == "air" ? "空调温度与开关" : $0.1.label, action: $0.0) }
+        let tailored = extras.flatMap { item -> [ConfiguredControl] in
+            guard ["sunroof", "tailgate"].contains(item.action) else { return [item] }
+            let choices: [(String, String)] = item.action == "sunroof" ? [("1", "打开天窗"), ("0", "关闭天窗"), ("2", "天窗通风")] : [("1", "打开尾门"), ("0", "关闭尾门")]
+            return choices.map { value, title in
+                var params: [String: JSON] = ["controlType": .string(value)]
+                if item.action == "sunroof" { params["skylightType"] = .string(car.sunroofType ?? "0") }
+                return ConfiguredControl(title: title, action: item.action, parameters: params)
+            }
+        }
         let pages = car.isQQ ? [ConfiguredControl(title: "预约充电", action: ConfiguredControl.qqChargingPageAction)] : []
-        return (common + extras + pages).filter {
+        return (common + tailored + pages).filter {
             let category = ControlCategory.category(for: $0.action)
             return !hidden.contains(category.rawValue) && (search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) || category.title.localizedCaseInsensitiveContains(search))
         }
@@ -378,6 +396,8 @@ struct ControlLibraryView: View {
                     Button("显示全部分类") { hiddenCategories = "" }
                     Text("只控制功能库展示，不影响已保存按钮或车辆权限。").font(.caption).foregroundStyle(.secondary)
                 }
+                Text("天窗和电动尾门支持分别保存打开、关闭按钮。后备箱解锁不是电动开闭；蓝牙功能码也不代表云端权限。")
+                    .font(.caption).foregroundStyle(.secondary)
                 Text("保存配置不会发送指令。功能是否可执行仍取决于车型设备及服务端权限。").font(.caption).foregroundStyle(.secondary)
             }
             if categorized {
@@ -387,7 +407,7 @@ struct ControlLibraryView: View {
                         if !grouped.isEmpty {
                             NavigationLink {
                                 List {
-                                    ForEach(grouped, id: \.action) { item in destination(item) }
+                                    ForEach(grouped) { item in destination(item) }
                                 }.navigationTitle(category.title)
                             } label: {
                                 HStack { Label(category.title, systemImage: category.icon); Spacer(); Text("\(grouped.count)").foregroundStyle(.secondary) }
@@ -396,7 +416,7 @@ struct ControlLibraryView: View {
                     }
                 }
             } else {
-                Section("全部功能") { ForEach(items, id: \.action) { item in destination(item) } }
+                Section("全部功能") { ForEach(items) { item in destination(item) } }
             }
             if items.isEmpty { ContentUnavailableView("暂无匹配功能", systemImage: "line.3.horizontal.decrease.circle", description: Text("请调整搜索条件或开启分类显示开关。")) }
             Section("当前边界") {
@@ -434,7 +454,7 @@ struct ControlConfigurationView: View {
     private var spec: ControlDefinition? { control.basicAction == nil ? ControlLibrary.definition(control.action) : nil }
     private var fields: [String] {
         let available = (spec?.fields.keys.map { $0 } ?? []).filter {
-            spec?.constants[$0] == nil && (!car.isSTSP || STSPFeatureOptions.feature(control.action) != nil || ControlLibrary.stspFields(for: control.action).contains($0)) && (control.action != "seat" || $0 == "times" || ControlParameterOptions.seatKeys(platform: car.platform).contains($0))
+            spec?.constants[$0] == nil && (!car.isSTSP || STSPFeatureOptions.feature(control.action) != nil || ControlLibrary.stspFields(for: control.action).contains($0)) && (control.action != "seat" || $0 == "times" || ControlParameterOptions.seatKeys(platform: car.protocolPlatform).contains($0))
         }
         if control.action == "seat" {
             let ordered = ControlParameterOptions.seats.flatMap { [$0.key + "Heating", $0.key + "Airy"] } + ["times"]
@@ -573,7 +593,7 @@ struct ControlConfigurationView: View {
         let label = ControlFieldLabels.label(key) + (field.required ? " *" : "")
         if let choices = ControlParameterOptions.choices(action: control.action, key: key) {
             Picker(ControlParameterOptions.seatTitle(key) ?? ControlFieldLabels.label(key), selection: binding) {
-                Text(control.action == "seat" && key != "times" ? "不调整" : "不设置").tag("")
+                Text(control.action == "seat" && key != "times" ? "不调整" : (field.required ? "请选择" : "不设置")).tag("")
                 ForEach(choices, id: \.0) { value, title in Text(title).tag(value) }
                 if !binding.wrappedValue.isEmpty && !choices.contains(where: { $0.0 == binding.wrappedValue }) { Text("原设置：" + binding.wrappedValue).tag(binding.wrappedValue) }
             }

@@ -26,18 +26,19 @@ class NativeHTTPTransport: HTTPTransport {
     }
 }
 /** Synchronous serialized API. Call on a worker thread (e.g. Dispatchers.IO), never the UI thread. */
-class CheryClient(config: Config,private val transport: HTTPTransport=NativeHTTPTransport(),private val timeoutMillis: Int=20000,private val beforeSubmit: ((CommandTicket) -> Unit)?=null) {
+class CheryClient(config: Config,private val transport: HTTPTransport=NativeHTTPTransport(),private val timeoutMillis: Int=20000,private val beforeSubmit: ((CommandTicket) -> Unit)?=null,private val loginChannel: CheryLoginChannel=CheryLoginChannel.APP) {
     private val config=Config.fromJson(config.values.toString())
-    private var session=Session()
+    private var session=freshSession()
+    private fun freshSession()=Session(authChannel=if(loginChannel==CheryLoginChannel.APP)null else loginChannel.wire)
     private var controlCredential=""
     private var lastSeq=0L
     private var stspClient: STSP?=null
     private fun stsp(path: String,vin: String,extra: JSONObject=JSONObject(),ticket: CommandTicket?=null): Any? {ensureSDK();val service=stspClient ?: STSP(config.values.optJSONObject("stsp") ?: throw CheryException("unsupported")).also {stspClient=it};return service.read(path,vin,session.sdk.optString("sdk_token"),session.sdk.optString("stspUserId"),session.deviceId,{url,h,b->http("POST",url,h,b)},extra,ticket)}
     private val key=Base64.getDecoder().decode(config.get("app_body_key_base64"))
     init { require(timeoutMillis>0 && key.size in listOf(16,24,32)); listOf("auth_base","bff_base","ntsp_base").forEach { val u=URL(config.get(it)); require(u.protocol=="https" && u.host.isNotEmpty() && u.query==null && u.ref==null) } }
-    @Synchronized fun importSession(value: Session) { session=Session.fromJson(value.toJson()); controlCredential=""; stspClient=null }
+    @Synchronized fun importSession(value: Session) { if((value.authChannel ?: "app")!=loginChannel.wire)throw CheryException("authentication");session=Session.fromJson(value.toJson()); controlCredential=""; stspClient=null }
     @Synchronized fun exportSession(): Session = Session.fromJson(session.toJson())
-    @Synchronized fun clearSession() { session=Session(); controlCredential=""; stspClient=null }
+    @Synchronized fun clearSession() { session=freshSession(); controlCredential=""; stspClient=null }
     private fun expired(value: Any?): Boolean {
         val text=value?.toString() ?: return false
         var n=text.toDoubleOrNull()
@@ -61,6 +62,7 @@ class CheryClient(config: Config,private val transport: HTTPTransport=NativeHTTP
         return try { JSONObject(r.body) } catch(_: Exception) { throw CheryException("protocol") }
     }
     private fun app(path: String,body: JSONObject?=null,auth: Boolean=true,authService: Boolean=false,method: String="POST",query: Map<String,String> = emptyMap(),retry: Boolean=false): Any? {
+        if(loginChannel==CheryLoginChannel.MINI_PROGRAM)return miniProgramApp(path,body,auth,authService,method,query)
         if(auth) { if(session.app.optString("accessToken").isEmpty()) throw CheryException("authentication"); if(expired(session.app.opt("expireAt"))) refreshAppToken() }
         require(query.keys.none { it in listOf("access_token","terminal") })
         val params=linkedMapOf<String,String>(); if(auth) params["access_token"]=session.app.getString("accessToken"); params["terminal"]="3"; params.putAll(query)
@@ -74,7 +76,21 @@ class CheryClient(config: Config,private val transport: HTTPTransport=NativeHTTP
             return value.opt("data").takeUnless { it==JSONObject.NULL }
         } catch(e: CheryException) { if(e.kind=="authentication" && auth && retry) { refreshAppToken(); return app(path,body,auth,authService,method,query,false) }; throw e }
     }
+    /** Mini-program channel: plain JSON over HTTPS, no App AES envelope or automatic replay. */
+    private fun miniProgramApp(path: String,body: JSONObject?,auth: Boolean,authService: Boolean,method: String,query: Map<String,String>): Any? {
+        require(query.keys.none {it in listOf("access_token","terminal")})
+        val params=linkedMapOf<String,String>().apply {putAll(query)}
+        if(auth) {val token=session.app.opt("accessToken") as? String;if(token.isNullOrBlank())throw CheryException("authentication");params["access_token"]=token}
+        val url=config.get(if(authService)"auth_base" else "bff_base").trimEnd('/')+"/"+path.trimStart('/')+(if(params.isEmpty())"" else "?"+params.entries.joinToString("&") {URLEncoder.encode(it.key,"UTF-8")+"="+URLEncoder.encode(it.value,"UTF-8")})
+        try {
+            val v=http(method,url,mapOf("Content-Type" to "application/json","appVersionCode" to "24083001","Accept-Language" to "zh-CN,zh"),body?.toString())
+            if(v.optString("status") in listOf("401","601"))throw CheryException("authentication")
+            if(v.optString("status")!="200")throw CheryException("business",v.optString("status"))
+            return v.opt("data").takeUnless {it==JSONObject.NULL}
+        } catch(e: CheryException) {if(e.kind=="authentication" && (auth || path=="api/v1/uaa/oauth/refresh-token"))clearSession();throw e}
+    }
     @Synchronized fun login(phone: String,password: String) {
+        if(loginChannel!=CheryLoginChannel.APP)throw CheryException("unsupported")
         require(Regex("[0-9]{11}").matches(phone))
         val info=app("api/v1/common/secret",JSONObject().put("algorithm","aes").put("username",phone),false,true) as? JSONObject ?: throw CheryException("protocol")
         val encrypted=ProtocolCrypto.password(password,info.getString("random"),info.getString("iv"))
@@ -84,14 +100,21 @@ class CheryClient(config: Config,private val transport: HTTPTransport=NativeHTTP
         session=Session(phone,session.deviceId,value);controlCredential=""
     }
     /** Send one SMS; forward a legitimate slider result. Never automatically retry. */
-    fun sendSmsCodeWithSolver(phone:String,solver:CaptchaSolver):Any? {val t=solver.solve(phone);return sendSmsCode(phone,t.consume(phone))}
     fun sendSmsCodeWithSlider(phone:String,slider:SliderSession):Any? {val proof=slider.consume(phone);return sendSmsCode(phone,proof)}
     @Synchronized fun sendSmsCode(phone: String,slideVerifyParam: JSONObject?=null): Any? {
         require(Regex("[0-9]{11}").matches(phone))
+        if(loginChannel==CheryLoginChannel.MINI_PROGRAM) {val b=JSONObject().put("mobile",phone).put("template","ASYNC_VERIFICATION_CODE").put("version","4.0.0");if(slideVerifyParam!=null)b.put("slideVerifyParam",slideVerifyParam);return app("api/v1/common/mobile/sms",b,false,true,query=mapOf("client_id" to "bigapp"))}
         return app("api/v1/common/mobile/sms",JSONObject().put("mobile",phone).put("template","register_verification_code").put("slideVerifyParam",slideVerifyParam ?: JSONObject.NULL).put("version",config.get("app_version")),false,true)
     }
     @Synchronized fun loginSms(phone: String,code: String,deviceModel: String="Google") {
         require(Regex("[0-9]{11}").matches(phone) && (code.length>=4 && code.isNotBlank()) && deviceModel.isNotBlank())
+        if(loginChannel==CheryLoginChannel.MINI_PROGRAM) {
+            require(Regex("[0-9]{4,8}").matches(code))
+            val b=JSONObject().put("mobile",phone).put("verificationCode",code).put("isCreatePassword",false).put("tenantId","CHERY").put("source",21)
+            val v=app("api/v1/uaa/mobile/mobile-code-login",b,false,true) as? JSONObject ?: throw CheryException("protocol")
+            if((v.opt("accessToken") as? String).isNullOrBlank() || (v.opt("refreshToken") as? String).isNullOrBlank() || (!v.isNull("source") && v.optString("source")!="21"))throw CheryException("protocol")
+            session=Session(phone,app=v,authChannel=loginChannel.wire);controlCredential="";stspClient=null;return
+        }
         val p=JSONObject().put("mobile",phone).put("verificationCode",code).put("source",20).put("deviceModel",deviceModel).put("deviceType","android").put("deviceId",session.deviceId)
         val v=app("api/v1/uaa/mobile/mobile-code-login",p,false,true) as? JSONObject ?: throw CheryException("protocol")
         if(v.optString("accessToken").isEmpty()) throw CheryException("protocol")
@@ -144,10 +167,12 @@ class CheryClient(config: Config,private val transport: HTTPTransport=NativeHTTP
         val a=app("web/chery/car-service/v2/car-manage/list",method="GET",query=mapOf("mergeAuthFlag" to "1"),retry=true) as? JSONArray ?: throw CheryException("protocol")
         return (0 until a.length()).map { a.optJSONObject(it) ?: throw CheryException("protocol") }
     }
-    private fun vehicle(vin: String?): JSONObject {
+    private fun vehicle(vin: String?, tripSelection: Boolean = false): JSONObject {
         val cars=vehicles().filter { vin==null || it.optString("vin")==vin }; require(cars.size==1) { "Select exactly one bound vehicle" }
         val car=cars.single(); if(!Regex("[A-HJ-NPR-Z0-9]{17}").matches(car.optString("vin"))) throw CheryException("protocol")
-        if(car.optString("platform") !in listOf("0","1","2")) throw CheryException("unsupported"); return car
+        val platform=car.opt("platform")
+        val numericTripPlatform=tripSelection && platform is Number && platform.toDouble() in listOf(0.0,1.0)
+        if(!numericTripPlatform && car.optString("platform") !in listOf("0","1","2")) throw CheryException("unsupported"); return car
     }
     @Synchronized fun refreshSDKToken() {
         if(session.phone.isEmpty()) throw CheryException("authentication")
@@ -174,10 +199,23 @@ class CheryClient(config: Config,private val transport: HTTPTransport=NativeHTTP
         val d=v.opt("data");if(d==null || d==JSONObject.NULL) throw CheryException("protocol")
         return if(d is String) try { org.json.JSONTokener(d).nextValue() } catch(_: Exception) {throw CheryException("protocol")} else d
     }
-    private fun tripRecord(kind: String,vin: String?): Any? {
-        val car=vehicle(vin)
-        if(car.optString("platform")!="1") throw CheryException("unsupported")
+    private fun tripRecord(kind: String,vin: String?,day: String?=null): Any? {
+        val car=vehicle(vin,tripSelection=true)
+        val platform=when(val value=car.opt("platform")) {
+            "0" -> 0
+            "1" -> 1
+            is Number -> when(value.toDouble()) {0.0 -> 0;1.0 -> 1;else -> throw CheryException("unsupported")}
+            else -> throw CheryException("unsupported")
+        }
         val body=JSONObject().put("vin",car.getString("vin"))
+        if(platform==0) {
+            val path=mapOf("switchData" to "/asd/v1/vehicle/drive/record/state","lastTime" to "/asd/v1/vehicle/drive/record/last",
+                "lastTimeDetailed" to "/asd/v1/vehicle/drive/record/last/detail","record" to "/asd/v1/vehicle/drive/record","oneDay" to "/asd/v1/vehicle/drive/record/day")[kind] ?: throw CheryException("unsupported")
+            if(kind=="oneDay")body.put("day",day)
+            return native(path,body).takeUnless { it == JSONObject.NULL }
+        }
+        if(kind=="record")throw CheryException("unsupported")
+        if(kind=="oneDay")body.put("searchDate",day)
         if(kind=="switchData") {
             ensureSDK();val user=session.sdk.optString("dtspUserId")
             if(user.isEmpty()) throw CheryException("authentication")
@@ -188,6 +226,13 @@ class CheryClient(config: Config,private val transport: HTTPTransport=NativeHTTP
     @Synchronized fun tripRecordState(vin: String?=null): Any? = tripRecord("switchData",vin)
     @Synchronized fun lastTrip(vin: String?=null): Any? = tripRecord("lastTime",vin)
     @Synchronized fun lastTripDetail(vin: String?=null): Any? = tripRecord("lastTimeDetailed",vin)
+    /** NTSP date index; read each selected date with oneDayTrips. */
+    @Synchronized fun tripRecords(vin: String?=null): Any? = tripRecord("record",vin)
+    @Synchronized fun oneDayTrips(day: String,vin: String?=null): Any? {
+        require(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(day) && !day.startsWith("0000")) { "day must be a valid yyyy-MM-dd date" }
+        try { java.time.LocalDate.parse(day) } catch(_: java.time.DateTimeException) { throw IllegalArgumentException("day must be a valid yyyy-MM-dd date") }
+        return tripRecord("oneDay",vin,day)
+    }
     @Synchronized fun state(vin: String?=null): JSONObject {
         val car=vehicle(vin); if(car.optString("platform")=="2")return STSP.state(stsp("/app-vehicle/v2/appVehicle/queryVehStatusEV",car.getString("vin")),car.getString("vin")); val v=(if(car.optString("platform")=="1") dtsp("/cheryAppData/vehicleRealtimeData/getVehicleConditionData",JSONObject().put("vin",car.getString("vin"))) else native("/asd/v1/rt/data",JSONObject().put("vin",car.getString("vin")))) as? JSONObject ?: throw CheryException("protocol")
         if(v.optString("vin")!=car.getString("vin")) throw CheryException("protocol"); return v

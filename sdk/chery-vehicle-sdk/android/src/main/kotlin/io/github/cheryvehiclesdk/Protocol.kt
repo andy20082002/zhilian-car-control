@@ -19,16 +19,18 @@ class Config(val values: JSONObject) {
     }
 }
 /** Contains credentials. Never log or store without platform secure storage. */
-class Session(var phone: String = "", var deviceId: String = UUID.randomUUID().toString(), var app: JSONObject = JSONObject(), var sdk: JSONObject = JSONObject()) {
-    fun toJson(): String = JSONObject().put("version",1).put("phone",phone).put("device_id",deviceId).put("app",filtered(app,listOf("accessToken","refreshToken","expireAt","refreshExpireAt"))).put("sdk",filtered(sdk,listOf("sdk_token","sdk_token_expire","sdk_refresh_token","sdk_refresh_token_expire","userId","dtspUserId","stspUserId","appSecret"))).toString()
+enum class CheryLoginChannel(val wire: String) { APP("app"), MINI_PROGRAM("mini_program") }
+class Session(var phone: String = "", var deviceId: String = UUID.randomUUID().toString(), var app: JSONObject = JSONObject(), var sdk: JSONObject = JSONObject(), var authChannel: String? = null) {
+    fun toJson(): String = JSONObject().put("version",1).put("phone",phone).put("auth_channel",authChannel).put("device_id",deviceId).put("app",filtered(app,listOf("accessToken","refreshToken","expireAt","refreshExpireAt"))).put("sdk",filtered(sdk,listOf("sdk_token","sdk_token_expire","sdk_refresh_token","sdk_refresh_token_expire","userId","dtspUserId","stspUserId","appSecret"))).toString()
     private fun filtered(value: JSONObject,fields: List<String>): JSONObject { val out=JSONObject(); fields.forEach { if(value.has(it) && !value.isNull(it)) out.put(it,value.get(it)) }; return out }
     override fun toString(): String = "Session(<redacted>)"
     companion object {
-        fun fromJson(text: String): Session { val v=JSONObject(text); return Session(v.optString("phone"),v.optString("device_id",UUID.randomUUID().toString()),v.optJSONObject("app") ?: JSONObject(),v.optJSONObject("sdk") ?: JSONObject()) }
+        fun fromJson(text: String): Session { val v=JSONObject(text); return Session(v.optString("phone"),v.optString("device_id",UUID.randomUUID().toString()),v.optJSONObject("app") ?: JSONObject(),v.optJSONObject("sdk") ?: JSONObject(),v.opt("auth_channel") as? String) }
     }
 }
 data class CommandTicket(val vin: String, val seq: String, val action: String, val accepted: Boolean = true, val platform: Int = 0)
-data class CommandResult(val status: String, val result: String = "", val reasons: JSONArray = JSONArray(), val message: String = "") {
+data class CommandResult(val status: String, val result: String = "", val reasons: JSONArray = JSONArray(), val message: String = "", val resultTime: String = "") {
+    val resultCode: String get() = result
     companion object {
         fun parse(body: Any?, ticket: CommandTicket): CommandResult {
             val content=(body as? JSONObject)?.optJSONObject("content") ?: return CommandResult("pending")

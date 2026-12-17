@@ -29,12 +29,41 @@ class HomeTagEditor(private val a: Activity,private val block: HomeBlock,private
   header.addView(ui.iconButton(R.drawable.ic_back,"退出标签编辑") {exit()});ui.gap(header,10);ui.weighted(header,ui.text("标签编辑",19f,ui.white,true));header.addView(small("完成") {dialog.dismiss();apply(state.tags);Toast.makeText(a,"标签已更新，保存主页后生效",Toast.LENGTH_SHORT).show()});shell.addView(header)
   val toolbar=ui.row().apply {setPadding(ui.dp(16),0,ui.dp(16),ui.dp(8))}
   ui.weighted(toolbar,small("添加标签") {chooseSource()});ui.gap(toolbar,8);undo=small("撤销",state.canUndo) {state.undo();refresh()};toolbar.addView(undo);ui.gap(toolbar,6);redo=small("重做",state.canRedo) {state.redo();refresh()};toolbar.addView(redo);shell.addView(toolbar)
-  val frame=FrameLayout(a).apply {background=ui.shape(ui.card);clipChildren=true;clipToOutline=true}
-  val height=(a.resources.configuration.screenHeightDp*(if(a.resources.configuration.screenHeightDp<750 || a.resources.configuration.fontScale>1.15f) .21f else .28f)).toInt().coerceIn(120,250)
-  shell.addView(frame,LinearLayout.LayoutParams(-1,ui.dp(height)).apply {setMargins(ui.dp(16),0,ui.dp(16),0)})
-  val content=ui.column();build(content)
+  val paint=block.style().resolved(value)
+  val span=if(block.kind in setOf("overview","custom","legacy_custom","window_status","tyres")) 12 else if(a.resources.configuration.screenWidthDp<360 || a.resources.configuration.fontScale>1.15f) maxOf(6,block.span) else block.span
+  val canvasWidth=(a.resources.displayMetrics.widthPixels-ui.dp(32)).coerceAtLeast(ui.dp(120))
+  val cardWidth=if(span>=12) canvasWidth else ((canvasWidth-ui.dp(10))*span/12f).toInt().coerceAtLeast(ui.dp(80))
+  val maxPreviewHeight=(a.resources.configuration.screenHeightDp*(if(a.resources.configuration.screenHeightDp<750 || a.resources.configuration.fontScale>1.15f) .24f else .32f)).toInt().coerceIn(130,280)
+  val cardShell=ui.column().apply {
+   minimumHeight=ui.dp(block.height)
+   setPadding(ui.dp(block.padding),ui.dp(block.padding),ui.dp(block.padding),ui.dp(block.padding))
+   val color=if(paint.color.isBlank()) ui.card else Color.parseColor(paint.color)
+   background=ui.shape(Color.argb(paint.opacity*255/100,Color.red(color),Color.green(color),Color.blue(color)),block.radius,if(paint.border.isBlank())Color.TRANSPARENT else Color.parseColor(paint.border))
+   clipChildren=true;clipToOutline=true
+  }
+  val content=ui.column()
+  if(block.title.isNotBlank()) {ui.label(content,block.title,14f,ui.white,true);ui.space(content,8)}
+  build(content)
+  if(block.kind !in setOf("custom","legacy_custom","window_status","tyres")) for(i in 0 until content.childCount) {val child=content.getChildAt(i);if(child is ViewGroup) child.background=null}
+  fun appearance(v: View) {
+   if(paint.foreground.isNotBlank()) {if(v is TextView)v.setTextColor(Color.parseColor(paint.foreground));if(v is ImageView && v.contentDescription.isNullOrBlank())v.imageTintList=android.content.res.ColorStateList.valueOf(Color.parseColor(paint.foreground))}
+   if(v is ViewGroup) {if(paint.color.isNotBlank() || paint.opacity!=100)v.background=null;for(i in 0 until v.childCount)appearance(v.getChildAt(i))}
+  };appearance(content)
+  fun scale(v: View) {if(v is TextView)v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,v.textSize*block.font/100f);if(v is ViewGroup) for(i in 0 until v.childCount)scale(v.getChildAt(i))}
+  scale(content)
   fun disable(v: View) {v.isEnabled=false;v.isFocusable=false;v.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS;if(v is ViewGroup)for(i in 0 until v.childCount)disable(v.getChildAt(i))};disable(content)
-  frame.addView(content,FrameLayout.LayoutParams(-1,-1));overlay=FrameLayout(a);frame.addView(overlay,FrameLayout.LayoutParams(-1,-1))
+  overlay=FrameLayout(a).apply {minimumHeight=ui.dp((block.height-block.padding*2).coerceAtLeast(0));clipChildren=true}
+  overlay.addView(content,FrameLayout.LayoutParams(-1,-2))
+  cardShell.addView(overlay,LinearLayout.LayoutParams(-1,-2))
+  val centerWrap=FrameLayout(a).apply {addView(cardShell,FrameLayout.LayoutParams(cardWidth,-2,Gravity.CENTER_HORIZONTAL))}
+  var previewCapPx=ui.dp(maxPreviewHeight)
+  val frame=object: ScrollView(a) {
+   override fun onMeasure(widthMeasureSpec: Int,heightMeasureSpec: Int) {
+    val capped=MeasureSpec.makeMeasureSpec(previewCapPx,MeasureSpec.AT_MOST)
+    super.onMeasure(widthMeasureSpec,capped)
+   }
+  }.apply {isVerticalScrollBarEnabled=true;addView(centerWrap,FrameLayout.LayoutParams(-1,-2))}
+  shell.addView(frame,LinearLayout.LayoutParams(-1,-2).apply {setMargins(ui.dp(16),0,ui.dp(16),0)})
   val hint=ui.text("预览显示全部标签 · 拖动定位，点按选中",11f,ui.secondary).apply {setPadding(ui.dp(16),ui.dp(8),ui.dp(16),ui.dp(8))};shell.addView(hint)
   chips=ui.row();val chipScroll=HorizontalScrollView(a).apply {isHorizontalScrollBarEnabled=false;addView(chips);setPadding(ui.dp(16),0,ui.dp(16),0)};shell.addView(chipScroll,LinearLayout.LayoutParams(-1,ui.dp(48)))
   tabs=ui.row().apply {setPadding(ui.dp(16),ui.dp(8),ui.dp(16),ui.dp(8))};shell.addView(tabs)
@@ -53,18 +82,18 @@ class HomeTagEditor(private val a: Activity,private val block: HomeBlock,private
   a.application.registerActivityLifecycleCallbacks(callbacks);dialog.setOnDismissListener {a.application.unregisterActivityLifecycleCallbacks(callbacks)}
   dialog.window?.apply {setBackgroundDrawableResource(android.R.color.transparent);setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);if(android.os.Build.VERSION.SDK_INT>=30)setDecorFitsSystemWindows(false)}
   var compact=false;var imeVisible=false
-  fun compactMode(next: Boolean) {if(next==compact)return;compact=next;shell.post {frame.layoutParams=frame.layoutParams.apply {this.height=ui.dp(if(compact)80 else height)};listOf(toolbar,hint,chipScroll,tabs).forEach {it.visibility=if(compact)View.GONE else View.VISIBLE}}}
-  shell.addOnLayoutChangeListener {_,_,top,_,bottom,_,_,_,_->compactMode(imeVisible || bottom-top<ui.dp(height+320))}
+  fun compactMode(next: Boolean) {if(next==compact)return;compact=next;shell.post {previewCapPx=ui.dp(if(compact)96 else maxPreviewHeight);frame.requestLayout();listOf(toolbar,hint,chipScroll,tabs).forEach {it.visibility=if(compact)View.GONE else View.VISIBLE}}}
+  shell.addOnLayoutChangeListener {_,_,top,_,bottom,_,_,_,_->compactMode(imeVisible || bottom-top<ui.dp(maxPreviewHeight+320))}
   ui.fitSystemBars(a,shell)
   if(android.os.Build.VERSION.SDK_INT>=30) shell.setOnApplyWindowInsetsListener {v,insets->
-   val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout());val ime=insets.getInsets(WindowInsets.Type.ime());imeVisible=insets.isVisible(WindowInsets.Type.ime());v.setPadding(bars.left,bars.top,bars.right,maxOf(bars.bottom,ime.bottom));compactMode(imeVisible || shell.height<ui.dp(height+320));insets
+   val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout());val ime=insets.getInsets(WindowInsets.Type.ime());imeVisible=insets.isVisible(WindowInsets.Type.ime());v.setPadding(bars.left,bars.top,bars.right,maxOf(bars.bottom,ime.bottom));compactMode(imeVisible || shell.height<ui.dp(maxPreviewHeight+320));insets
   }
   dialog.show();dialog.window?.setLayout(-1,-1);shell.requestApplyInsets();refresh()
  }
  private fun exit() {if(state.tags==block.tags) {dialog.dismiss();return};AlertDialog.Builder(a).setTitle("放弃标签修改？").setMessage("这次尚未完成的标签调整将被撤销。").setNegativeButton("继续编辑",null).setPositiveButton("放弃修改") {_,_->dialog.dismiss()}.show()}
  private fun available(tag: HomeTag)=LinkedHashMap(sources).apply {listOf(tag.source,tag.condition).filter {it.isNotBlank() && it !in this}.forEach {put(it,it+"（未上报）")}}
  private fun refreshPreview() {
-  overlay.removeAllViews()
+  while(overlay.childCount>1) overlay.removeViewAt(overlay.childCount-1)
   HomeTagLayers.add(a,overlay,state.tags,value,selectedId=state.selected,edit={state.selected=it.id;refresh()},moved={state.replace(it);state.selected=it.id;refresh()})
   undo.isEnabled=state.canUndo;undo.alpha=if(state.canUndo)1f else .4f;redo.isEnabled=state.canRedo;redo.alpha=if(state.canRedo)1f else .4f
  }

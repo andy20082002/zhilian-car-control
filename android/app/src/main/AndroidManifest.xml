@@ -11,7 +11,11 @@
             <data android:scheme="mqqapi"/>
         </intent>
     </queries>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:theme="@style/AppTheme" android:allowBackup="false" android:fullBackupContent="@xml/backup_rules" android:dataExtractionRules="@xml/data_extraction_rules" android:usesCleartextTraffic="false" android:supportsRtl="true">
+        <activity android:name=".VehicleReportsActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".WidgetRefreshSettingsActivity" android:exported="false"/>
+        <service android:name=".WidgetFastRefreshService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <service android:name=".WidgetRefreshJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
         <receiver android:name=".WidgetRefreshRestoreReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter></receiver>
         <activity android:name=".EngineeringPasswordActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
@@ -22,7 +26,6 @@
         <activity android:name=".QQChargeActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".HomeQuickActionActivity" android:exported="true" android:excludeFromRecents="true"/>
         <activity android:name=".HomeQuickActionsSettingsActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
-        <activity android:name=".SupporterBoardActivity" android:exported="false"/>
         <activity android:name=".VehicleMapActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <service android:name=".WidgetCommandService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <activity android:name=".WidgetConfigureActivity" android:exported="true"><intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/></intent-filter></activity>

@@ -18,6 +18,7 @@ class VehicleServiceTest {
         }
     }
     private inner class Fake: HTTPTransport {
+        var listRequests = 0
         var controls = 0
         var platform = 0
         var powerType = 3
@@ -38,6 +39,7 @@ class VehicleServiceTest {
         var locationBody=JSONObject().put("vin",vin).put("latitude",31.2).put("longitude",121.5).put("coordinateSystem","GCJ-02")
         override fun request(method: String, url: String, headers: Map<String,String>, body: String?, timeoutMillis: Int): HTTPResponse {
             val path = URL(url).path
+            if(path.endsWith("car-manage/list")) listRequests++
             if(failAuth) throw CheryException("authentication")
             if(failBusiness) throw CheryException("business","400")
             return when {
@@ -75,6 +77,20 @@ class VehicleServiceTest {
         val json = javaClass.classLoader!!.getResourceAsStream("protocol_defaults.json")!!.bufferedReader().use { it.readText() }
         return VehicleService(store,Config.fromJson(json),fake).apply { assertTrue(restore()) }
     }
+    @Test fun startupUsesFreshListForPresentationAndRetainsSdkVehicleCheck() {
+        val transport=Fake().apply { platform=1 }
+        val gateway=service(store(),transport)
+        assertEquals(0,transport.listRequests)
+        val car=gateway.vehicles().single()
+        val state=gateway.stateAfterListing(car)
+        assertEquals("dtsp",state.getString("_healthProtocol"))
+        assertEquals(2,transport.listRequests)
+        assertThrows(IllegalArgumentException::class.java) {
+            gateway.stateAfterListing(JSONObject(car.toString()).put("vin","LBBBBBBBBBBBBBBBB"))
+        }
+        assertEquals(0,transport.controls)
+    }
+
     @Test fun restartAndLogoutKeepOriginalTicketAndBlockResubmission() {
         val store = store(); val fake = Fake(); val first = service(store,fake)
         first.submit(Action.LOCK,vin,24,10)

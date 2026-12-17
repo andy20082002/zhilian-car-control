@@ -16,6 +16,11 @@ import UIKit
         // 崩殂取证从启动第一秒就挂上。
         //
         // 以前是在「加载并初始化 SDK」里面才挂，结果崩溃发生在更早的路径上时
+        // 什么都不留，只能靠猜。信号 + 异常两个钩子都写 ingeek-probe.log，
+        // 界面「崩溃取证」里能直接看，导出蓝牙钥匙记录时也会附在末尾。
+        #if BLUETOOTH_KEYS_ENABLED
+        IngeekVendorBridge.installCrashGuard()
+        #endif
         // 每个会话记一条启动记录：用户来反馈时，至少能知道日志是哪一版、什么时候的。
         DiagnosticLog.shared.record("app.launch", [
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
@@ -53,7 +58,11 @@ import UIKit
                 .task {
                     WatchPhoneBridge.shared.publish(model: model)
                     CheryAppShortcuts.updateAppShortcutParameters()
-
+                    // 只读审计一次，落盘到 Documents/keychain-audit.txt。
+                    // 目的是不依赖界面：装好后直接开一次 App 就有结果可捞。
+                    await Task.detached(priority: .utility) {
+                        _ = KeychainAudit.writeToDisk()
+                    }.value
                 }
         }
     }

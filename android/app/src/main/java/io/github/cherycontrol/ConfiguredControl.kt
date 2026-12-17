@@ -11,7 +11,8 @@ data class ConfiguredControl(val id: String=UUID.randomUUID().toString(),val tit
  companion object {
   val basics=Action.values().associateBy {"basic:"+it.name}
   const val QQ_CHARGE_PAGE="page:qq_charge_schedule"
-  val extras=linkedMapOf(QQ_CHARGE_PAGE to "预约充电","zhiyun:sunroofOpen" to "打开天窗","zhiyun:sunroofVent" to "天窗通风","zhiyun:sunroofClose" to "关闭天窗","zhiyun:trunkUnlock" to "后备箱解锁")
+  val extras=linkedMapOf(QQ_CHARGE_PAGE to "预约充电","zhiyun:sunroofOpen" to "打开天窗","zhiyun:sunroofVent" to "天窗通风","zhiyun:sunroofClose" to "关闭天窗","zhiyun:trunkUnlock" to "后备箱解锁",
+   "zhiyun:electricTailgateOpen" to "打开电动尾门","zhiyun:electricTailgateClose" to "关闭电动尾门")
   fun allows(action: String,platform: String)=when {action.startsWith(STSPFeatureOptions.PREFIX)->platform=="2" && STSPFeatureOptions.feature(action)!=null;action=="seat"->platform in setOf("0","1","2");platform=="qq"->action in setOf(QQ_CHARGE_PAGE,"toggle:LOCK","toggle:AIR","toggle:WINDOW") || basics[action] in QQVehicleService.actions.keys;action in StatefulControl.configured->platform in listOf("0","1","2","zhiyun") && !(platform=="2" && action!="toggle:LOCK") && !(platform=="zhiyun" && action=="toggle:WINDOW");action in basics-> platform in listOf("0","1","2","zhiyun") && !(platform=="zhiyun" && basics[action] in listOf(Action.TAIL_OPEN,Action.TAIL_CLOSE));platform=="zhiyun"->action in extras;platform=="2"->action in setOf("lock","engine","window","tailgate","air","seat","find_car","sunroof","charge_start_stop_control","steering_wheel_control");platform=="1"->action in setOf("lock","engine","window","tailgate","find_car","air");platform=="0"->ControlCatalog.all().has(action);else->false}
   fun validate(c: ConfiguredControl,platform: String) {
    require(allows(c.action,platform) && c.title.isNotBlank() && c.title.length<=30)

@@ -84,6 +84,27 @@ class ZhiyunClient(session: ZhiyunSession=ZhiyunSession(), private val transport
         val id=v.opt("globalId");if(id !is String||id.isEmpty()) throw ZhiyunException("protocol");session.globalId=id
     }
     @Synchronized fun vehicles(): JSONArray = call("900",JSONObject()).optJSONObject("data")?.optJSONArray("vehicleList") ?: throw ZhiyunException("protocol")
+    /** Returns unchanged service 973 data. Never enables recording or converts points/units. */
+    @Synchronized fun tripRecords(vin: String, searchDateId: String = ""): JSONObject {
+        if (!Regex("[A-HJ-NPR-Z0-9]{17}").matches(vin) || searchDateId.length > 128 || searchDateId.any { it.code !in 33..126 }) throw ZhiyunException("invalid_input")
+        val cars = vehicles()
+        var matches = 0
+        for (i in 0 until cars.length()) {
+            val car = cars.optJSONObject(i) ?: throw ZhiyunException("protocol")
+            if (car.opt("vin") == vin) matches++
+        }
+        if (matches != 1) throw ZhiyunException("invalid_input")
+        val data = call("973",JSONObject().put("vin",vin).put("searchDateId",searchDateId)).optJSONObject("data") ?: throw ZhiyunException("protocol")
+        val days = data.optJSONArray("dateList") ?: throw ZhiyunException("protocol")
+        for (i in 0 until days.length()) {
+            val day = days.optJSONObject(i) ?: throw ZhiyunException("protocol")
+            if (day.has("list") && !day.isNull("list")) {
+                val trips = day.optJSONArray("list") ?: throw ZhiyunException("protocol")
+                for (j in 0 until trips.length()) if (trips.optJSONObject(j) == null) throw ZhiyunException("protocol")
+            }
+        }
+        return data
+    }
     @Synchronized fun vehicleState(vin: String): JSONObject {require(vin.isNotEmpty());return call("911",JSONObject().put("vin",vin)).optJSONObject("data") ?: throw ZhiyunException("protocol")}
     @Synchronized fun permissions(vin: String): JSONObject {
         if(vin.isBlank()) throw ZhiyunException("invalid_input")

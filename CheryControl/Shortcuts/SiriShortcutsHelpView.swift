@@ -8,16 +8,16 @@ struct SiriShortcutsHelpView: View {
                 ShortcutsLink()
                 Text("智云互联请先在 App 选择智云服务并登录，再重新选择对应车辆。车辆标识区分服务，同一 VIN 不会自动跨服务提交。智云空调时长为 5、10、15 分钟，关闭空调可能同时熄火；当前位置和电动尾门暂不开放。")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("先在本 App 登录真实账号，再到“快捷指令”的 App 操作中选择“智联车控”，添加操作并选择车辆。多车账号请明确选择目标车辆。")
+                Text("先在本 App 登录真实账号，再到“快捷指令”的 App 操作中选择“奇瑞车控”，添加操作并选择车辆。多车账号请明确选择目标车辆。")
                     .font(.subheadline)
             }
             Section("可以对 Siri 说") {
-                Text("“用智联车控查询车况”")
-                Text("“用智联车控锁车”")
-                Text("“用智联车控关窗”")
-                Text("“用智联车控开启空调”")
-                Text("“用智联车控鸣笛闪灯”")
-                Text("“用智联车控查询车控回执”")
+                Text("“用奇瑞车控查询车况”")
+                Text("“用奇瑞车控锁车”")
+                Text("“用奇瑞车控关窗”")
+                Text("“用奇瑞车控开启空调”")
+                Text("“用奇瑞车控鸣笛闪灯”")
+                Text("“用奇瑞车控查询车控回执”")
                 Text("也可创建自己的快捷指令，为解锁、开窗、尾门、发动机等操作设置自定义名称。")
                     .font(.caption).foregroundStyle(.secondary)
             }

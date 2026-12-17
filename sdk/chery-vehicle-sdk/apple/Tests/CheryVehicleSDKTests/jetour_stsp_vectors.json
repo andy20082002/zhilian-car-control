@@ -1,0 +1,146 @@
+{
+  "profile": "jetour-java-stsp-v1",
+  "syntheticOnly": true,
+  "crypto": [
+    {
+      "name": "ascii",
+      "plainBody": {
+        "userId": "fixture-user",
+        "vin": "LVVTEST0000000000"
+      },
+      "plainJson": "{\"userId\":\"fixture-user\",\"vin\":\"LVVTEST0000000000\"}",
+      "fields": {
+        "apiCode": "/app-vehicle/v2/appVehicle/queryVehStatusEV",
+        "appId": "fixture-app",
+        "body": "{\"userId\":\"fixture-user\",\"vin\":\"LVVTEST0000000000\"}",
+        "randomstr": "00112233445566778899aabbccddeeff",
+        "transationid": "fixture-app2026120908000012345678",
+        "timestamp": "1796774400000"
+      },
+      "appSecret": "fixture-only-key",
+      "canonical": "apiCode=/app-vehicle/v2/appVehicle/queryVehStatusEV&appId=fixture-app&body={\"userId\":\"fixture-user\",\"vin\":\"LVVTEST0000000000\"}&randomstr=00112233445566778899aabbccddeeff&timestamp=1796774400000&transationid=fixture-app2026120908000012345678&secretKey=fixture-only-key",
+      "aesKeyInput": "fixture-server-aes-key",
+      "sessionKeyHex": "64633939326638386465663165326535",
+      "encryptedBody": "IdA2/BlTk4CWe2c38nQkXs4Ot+3nZFhqE7B0PFTWu4wpm2cfiniAbOdc5WWa0XJnm9+QM/XbfWexZ7Pm6b16aQ==",
+      "signature": "KDMJKREZTQJ+KCT+E79GFW/K/YRIKFRZVYCVSLAWPNY=",
+      "originalJavaMatches": true
+    },
+    {
+      "name": "unicode",
+      "plainBody": {
+        "userId": "fixture-user",
+        "label": "测试车辆",
+        "optional": null
+      },
+      "plainJson": "{\"userId\":\"fixture-user\",\"label\":\"测试车辆\",\"optional\":null}",
+      "fields": {
+        "apiCode": "/app-vehicle/v2/appVehicle/queryVehStatusEV",
+        "appId": "fixture-app",
+        "body": "{\"userId\":\"fixture-user\",\"label\":\"测试车辆\",\"optional\":null}",
+        "randomstr": "00112233445566778899aabbccddeeff",
+        "transationid": "fixture-app2026120908000012345678",
+        "timestamp": "1796774400000"
+      },
+      "appSecret": "fixture-only-key",
+      "canonical": "apiCode=/app-vehicle/v2/appVehicle/queryVehStatusEV&appId=fixture-app&body={\"userId\":\"fixture-user\",\"label\":\"测试车辆\",\"optional\":null}&randomstr=00112233445566778899aabbccddeeff&timestamp=1796774400000&transationid=fixture-app2026120908000012345678&secretKey=fixture-only-key",
+      "aesKeyInput": "fixture-server-aes-key",
+      "sessionKeyHex": "64633939326638386465663165326535",
+      "encryptedBody": "IdA2/BlTk4CWe2c38nQkXm5Ch2DHQ3nEoWgvU87Ndp+ZX23/PQXvVnnRCoJKfjjFIW46cpRV7yI0/7d1Ldl4t9LEH9t1+lCbXBkmxZmN57c=",
+      "signature": "DEWFAWHTBJS+BHYYRZ+SUCMSDTVPGHX9X2HETWZZ5WM=",
+      "originalJavaMatches": true
+    },
+    {
+      "name": "nested",
+      "plainBody": {
+        "outer": {
+          "enabled": true,
+          "level": 2
+        },
+        "items": [
+          1,
+          2,
+          3
+        ]
+      },
+      "plainJson": "{\"outer\":{\"enabled\":true,\"level\":2},\"items\":[1,2,3]}",
+      "fields": {
+        "apiCode": "/app-vehicle/v2/appVehicle/queryVehStatusEV",
+        "appId": "fixture-app",
+        "body": "{\"outer\":{\"enabled\":true,\"level\":2},\"items\":[1,2,3]}",
+        "randomstr": "00112233445566778899aabbccddeeff",
+        "transationid": "fixture-app2026120908000012345678",
+        "timestamp": "1796774400000"
+      },
+      "appSecret": "fixture-only-key",
+      "canonical": "apiCode=/app-vehicle/v2/appVehicle/queryVehStatusEV&appId=fixture-app&body={\"outer\":{\"enabled\":true,\"level\":2},\"items\":[1,2,3]}&randomstr=00112233445566778899aabbccddeeff&timestamp=1796774400000&transationid=fixture-app2026120908000012345678&secretKey=fixture-only-key",
+      "aesKeyInput": "fixture-server-aes-key",
+      "sessionKeyHex": "64633939326638386465663165326535",
+      "encryptedBody": "CbW+OqDZNVFCwzRcDc2DrTBvozGoa5dwER4J+Ik4G9fi6fCdS94Q+AbubOrv2h5MklUPfm7u9u06jh3jeCYUOg==",
+      "signature": "ZQUEWCITCMUENQ3OSTEYGN/QA0KBHQPXC0ODRQFJG8M=",
+      "originalJavaMatches": true
+    }
+  ],
+  "vehicles": {
+    "input": {
+      "bindDtos": [
+        {
+          "vin": "LVVTEST0000000001",
+          "modelCode": "fixture-model"
+        }
+      ],
+      "grantDtos": [
+        {
+          "vin": "LVVTEST0000000001",
+          "nickname": "shared duplicate"
+        },
+        {
+          "vin": "LVVTEST0000000002",
+          "modelCode": "fixture-model-2"
+        }
+      ]
+    },
+    "expectedVINs": [
+      "LVVTEST0000000001",
+      "LVVTEST0000000002"
+    ],
+    "sources": [
+      [
+        "bound",
+        "granted"
+      ],
+      [
+        "granted"
+      ]
+    ]
+  },
+  "state": {
+    "input": {
+      "vin": "LVVTEST0000000001",
+      "lockParameter": true,
+      "unlockStatus": "1",
+      "lfbfDoor": "0",
+      "rhbfDoor": 1,
+      "lrbfDoor": null,
+      "rrbfDoor": true,
+      "trunkDoor": "2",
+      "soc": null,
+      "electricEnduranceMileage": null,
+      "latitude": "0",
+      "longitude": "0"
+    },
+    "expected": {
+      "vin": "LVVTEST0000000001",
+      "doorLock": "0",
+      "frontLeftDoor": "0",
+      "frontRightDoor": 1,
+      "backLeftDoor": "0xFFFF",
+      "backRightDoor": "0xFFFF",
+      "trunkDoor": "0",
+      "stspRawTrunkDoor": "2",
+      "electricitySurplus": null,
+      "electricitymileage": null,
+      "lat": "0",
+      "lon": "0"
+    }
+  }
+}

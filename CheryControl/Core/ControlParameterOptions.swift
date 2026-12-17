@@ -19,7 +19,7 @@ public enum ControlParameterOptions {
         if let choices = STSPFeatureOptions.choices(action: action, key: key) { return choices }
         if action == "seat", seatTitle(key) != nil { return (0...(key.hasPrefix("thr") ? 4 : 3)).map { (String($0), gradeTitle(String($0))) } }
         if key == "times" { return ["5","10","15","20","30"].map { ($0, $0 + " 分钟") } }
-        if key == "skylightType" { return [("0", "标准天窗")] }
+        if key == "skylightType" { return [("0", "电动天窗"), ("1", "全景天窗")] }
         if key == "temperature" { return (16...30).map { (String($0), "\($0)℃") } }
         if key == "airControlType" { return [("0","关闭空调"),("1","开启空调")] }
         if key == "lockType" { return [("0","锁车"),("1","解锁")] }

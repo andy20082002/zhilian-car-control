@@ -122,8 +122,7 @@ final class VehicleMacroStore: ObservableObject {
 
     func load() {
         if let data = UserDefaults.standard.data(forKey: key),
-           let decoded = try? JSONDecoder().decode([VehicleMacro].self, from: data),
-           !decoded.isEmpty {
+           let decoded = try? JSONDecoder().decode([VehicleMacro].self, from: data) {
             macros = decoded
         } else {
             macros = VehicleMacro.defaults
@@ -243,6 +242,7 @@ struct MacroEditorSheet: View {
     @State private var name: String = ""
     @State private var icon: String = "flame.fill"
     @State private var steps: [VehicleMacroStep] = []
+    @State private var confirmingDelete = false
 
     private let icons = ["flame.fill", "snowflake", "lock.shield.fill", "sun.max.fill", "car.fill", "bolt.fill", "sparkles"]
 
@@ -277,17 +277,49 @@ struct MacroEditorSheet: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    ForEach($steps) { $step in
-                        HStack {
+                    ForEach(Array(steps.enumerated()), id: \.element.id) { idx, step in
+                        HStack(spacing: 8) {
+                            Text("\(idx + 1)")
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .foregroundStyle(theme.accent)
+                                .frame(width: 20, height: 20)
+                                .background(theme.accent.opacity(0.14), in: Circle())
                             Image(systemName: step.kind.icon)
                                 .foregroundStyle(theme.accent)
-                                .frame(width: 22)
+                                .frame(width: 18)
                             Text(step.kind.title)
+                                .font(.subheadline)
                             Spacer()
                             if step.kind == .airOn {
-                                Stepper("\(step.temperature)°C", value: $step.temperature, in: 16...30)
-                                    .fixedSize()
+                                Stepper("\(step.temperature)°", value: Binding(
+                                    get: { steps[idx].temperature },
+                                    set: { steps[idx].temperature = $0 }
+                                ), in: 16...30)
+                                .labelsHidden()
+                                Text("\(step.temperature)°C")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(theme.accent)
                             }
+                            if idx > 0 {
+                                Button {
+                                    withAnimation { steps.swapAt(idx, idx - 1) }
+                                } label: {
+                                    Image(systemName: "chevron.up")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(theme.secondaryText)
+                                        .frame(width: 24, height: 24)
+                                        .background(theme.tileSurface, in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            Button {
+                                withAnimation { _ = steps.remove(at: idx) }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.red.opacity(0.8))
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .onDelete { steps.remove(atOffsets: $0) }
@@ -318,14 +350,29 @@ struct MacroEditorSheet: View {
                     }
                 }
 
-                if let existing {
+                if existing != nil {
                     Section {
-                        Button("删除此组合", role: .destructive) {
-                            store.delete(existing.id)
-                            dismiss()
+                        Button(role: .destructive) {
+                            confirmingDelete = true
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Label("删除此组合", systemImage: "trash.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                Spacer()
+                            }
                         }
                     }
                 }
+            }
+            .confirmationDialog("删除此组合？", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                if let existing {
+                    Button("确认删除「\(existing.name)」", role: .destructive) {
+                        store.delete(existing.id)
+                        dismiss()
+                    }
+                }
+                Button("取消", role: .cancel) {}
             }
             .scrollContentBackground(.hidden)
             .background(theme.background)

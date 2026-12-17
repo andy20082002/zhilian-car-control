@@ -29,7 +29,7 @@ struct CarComplicationView: View {
             if family == .accessoryRectangular {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Label(entry.state?.name ?? "智联车控", systemImage: "car.side.fill").lineLimit(1)
+                        Label(entry.state?.name ?? "奇瑞车控", systemImage: "car.side.fill").lineLimit(1)
                         Spacer(minLength: 2)
                         Image(systemName: entry.state?.dashboard?.locked == true ? "lock.fill" : entry.state?.dashboard?.locked == false ? "lock.open" : "questionmark")
                             .accessibilityLabel(locked)
@@ -41,7 +41,7 @@ struct CarComplicationView: View {
                     Text(entry.state.map { "上报 " + $0.reportTime } ?? "打开 App 连接车辆").font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
                 }
             } else if family == .accessoryInline {
-                Label(entry.state == nil ? "智联车控" : range + "km · 缓存", systemImage: "car.side.fill")
+                Label(entry.state == nil ? "奇瑞车控" : range + "km · 缓存", systemImage: "car.side.fill")
             } else {
                 VStack(spacing: 0) {
                     Image(systemName: "car.side.fill").font(.caption)
@@ -54,7 +54,7 @@ struct CarComplicationView: View {
 @main struct CheryWatchComplication: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "CheryWatchVehicle", provider: CarProvider()) { CarComplicationView(entry: $0) }
-            .configurationDisplayName("智联车控").description("抬腕查看缓存续航，轻点进入手表 App。")
+            .configurationDisplayName("奇瑞车控").description("抬腕查看缓存续航，轻点进入手表 App。")
             .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }

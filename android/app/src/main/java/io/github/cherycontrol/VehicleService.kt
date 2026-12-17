@@ -60,7 +60,13 @@ class VehicleService(private val store: CredentialStore, config: Config, transpo
     override fun vehicles() = operation { client.vehicles().map {it.put("powertrain",VehiclePresentation.powertrain(it))} }
     override fun state(vin: String) = operation {
         val car=client.vehicles().singleOrNull {it.optString("vin")==vin} ?: error("车辆不属于当前账号")
-        VehiclePresentation.snapshot(client.state(vin),car.optString("platform")).put("_healthProtocol",mapOf("0" to "ntsp","1" to "dtsp","2" to "stsp")[car.optString("platform")] ?: "ntsp")
+        readState(car)
+    }
+    // Only for the same queue job that just fetched this car. The SDK still checks the VIN.
+    internal fun stateAfterListing(car: JSONObject) = operation { readState(car) }
+    private fun readState(car: JSONObject): JSONObject {
+        val vin=car.getString("vin")
+        return VehiclePresentation.snapshot(client.state(vin),car.optString("platform")).put("_healthProtocol",mapOf("0" to "ntsp","1" to "dtsp","2" to "stsp")[car.optString("platform")] ?: "ntsp")
     }
     fun permissions(vin: String) = operation { client.permissions(vin) }
     override fun location(vin: String): Pair<Double, Double> = mapLocation(vin).let {it.latitude to it.longitude}

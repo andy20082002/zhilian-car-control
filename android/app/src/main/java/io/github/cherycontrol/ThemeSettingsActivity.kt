@@ -23,7 +23,8 @@ class ThemeSettingsActivity: Activity() {
   body.addView(ui.action("恢复默认薄荷色") {AppTheme.save(this,ThemeRGB.DEFAULT);render()});ui.space(body,24)
   val panel=ui.panel();ui.label(panel,"效果预览",16f,ui.white,true);ui.space(panel,12);panel.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {max=100;progress=65;progressTintList=ColorStateList.valueOf(ui.mint)});ui.space(panel,16);panel.addView(ui.action("主题按钮预览",true) {});body.addView(panel);ui.space(body,24)
   ui.label(body,"胎压与胎温",18f,ui.white,true);ui.space(body,12)
-  body.addView(Switch(this).apply {text="首页显示胎压与胎温";setTextColor(ui.white);isChecked=prefs.getBoolean("showTyres",true);thumbTintList=ColorStateList.valueOf(ui.mint);setOnCheckedChangeListener {_,v->prefs.edit().putBoolean("showTyres",v).apply()}})
+  body.addView(Switch(this).apply {text="首页显示胎压";setTextColor(ui.white);isChecked=prefs.getBoolean("showTyres",true);thumbTintList=ColorStateList.valueOf(ui.mint);setOnCheckedChangeListener {_,v->prefs.edit().putBoolean("showTyres",v).apply()}})
+  body.addView(Switch(this).apply {text="显示胎温";setTextColor(ui.white);isChecked=prefs.getBoolean("showTyreTemperature",true);setOnCheckedChangeListener {_,v->prefs.edit().putBoolean("showTyreTemperature",v).apply()}})
   ui.space(body,12);ui.label(body,"胎压单位",14f,ui.secondary)
   val group=RadioGroup(this).apply {orientation=RadioGroup.HORIZONTAL}
   listOf("kPa","bar").forEachIndexed {i,unit->group.addView(RadioButton(this).apply {id=100+i;text=unit;setTextColor(ui.white);buttonTintList=ColorStateList.valueOf(ui.mint);isChecked=prefs.getString("pressureUnit","bar")==unit})}

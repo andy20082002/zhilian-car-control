@@ -83,14 +83,28 @@ public struct IngeekProvisioningSession: Codable, CustomStringConvertible, Custo
     public var debugDescription: String { description }
 }
 
+public struct IngeekCalibrationRecord: Sendable, Equatable {
+    public let vin: String
+    public let signalVal: String?
+    public let calibrationType: Int?
+    public let payloadKeys: [String]
+    public init(vin: String, signalVal: String?, calibrationType: Int?, payloadKeys: [String]) {
+        self.vin = vin
+        self.signalVal = signalVal
+        self.calibrationType = calibrationType
+        self.payloadKeys = payloadKeys
+    }
+}
+
 public struct IngeekProvisioningStatus: Sendable, Equatable {
     public let stage: String
     public let vinSuffix: String?
     public let keyStatus: Int?
+    public let keyType: Int?
     public let allowsDownload: Bool
     public let message: String
-    init(_ stage: String, vin: String? = nil, keyStatus: Int? = nil, message: String, allowsDownloadOverride: Bool? = nil) {
-        self.stage = stage; vinSuffix = vin.map { String($0.suffix(4)) }; self.keyStatus = keyStatus
+    init(_ stage: String, vin: String? = nil, keyStatus: Int? = nil, keyType: Int? = nil, message: String, allowsDownloadOverride: Bool? = nil) {
+        self.stage = stage; vinSuffix = vin.map { String($0.suffix(4)) }; self.keyStatus = keyStatus; self.keyType = keyType
         allowsDownload = allowsDownloadOverride ?? (stage == "statusRead" && [1,2].contains(keyStatus ?? -1)); self.message = message
     }
 }

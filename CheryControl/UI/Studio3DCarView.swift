@@ -16,7 +16,7 @@ struct Studio3DCarView: View {
     @ObservedObject private var photoStore = VehiclePhotoStore.shared
     @ObservedObject private var topLayoutStore = HomeTopLayoutStore.shared
     @AppStorage("chery.tyreUnit") private var tyreUnitRaw = TyrePressureUnit.bar.rawValue
-    @State private var showTyres = true
+    @AppStorage("chery.showTyreTemperature") private var showTyreTemperature = true
     @State private var dragOffset: CGSize = .zero
 
     var body: some View {
@@ -27,11 +27,11 @@ struct Studio3DCarView: View {
 
                 ZStack {
                     Group {
-                        if let custom = photoStore.customImage(for: vin) {
+                        if let custom = photoStore.adaptiveCustomImage(for: vin) {
                             Image(uiImage: custom)
                                 .resizable()
                                 .scaledToFit()
-                                .clipShape(RoundedRectangle(cornerRadius: 16))
+                                .shadow(color: .black.opacity(theme.isDark ? 0.45 : 0.16), radius: 14, y: 10)
                         } else {
                             Image(theme.carImageName)
                                 .resizable()
@@ -94,50 +94,27 @@ struct Studio3DCarView: View {
                             }
                     )
 
-                    if showTyres {
-                        let unit = TyrePressureUnit(rawValue: tyreUnitRaw) ?? .bar
-                        ForEach(topLayoutStore.config.stageBadges.filter(\.enabled)) { badge in
-                            let anchor = photoStore.anchor(for: badge.id, vin: vin)
-                            let resolved = StageBadgeResolver.resolve(
-                                badge: badge,
-                                car: car,
-                                snapshot: snapshot,
-                                tyreUnit: unit,
-                                theme: theme
-                            )
-                            StageMetricBadge(resolved: resolved, theme: theme)
-                                .onLongPressGesture(minimumDuration: 0.45) {
-                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                    onCustomizeBadges?()
-                                }
-                                .position(
-                                    x: anchor.x * w + dragOffset.width * 0.08,
-                                    y: anchor.y * h + dragOffset.height * 0.06
-                                )
-                        }
-                    }
-
-                    // Top-right badge toggle
-                    VStack {
-                        HStack(spacing: 6) {
-                            Spacer()
-                            Button {
-                                withAnimation(.snappy(duration: 0.2)) { showTyres.toggle() }
-                            } label: {
-                                let allTyre = topLayoutStore.config.stageBadges.allSatisfy(\.isDefaultTyre)
-                                Label(showTyres ? (allTyre ? "胎压" : "标签") : (allTyre ? "隐藏胎压" : "隐藏标签"), systemImage: allTyre ? "gauge.with.dots.needle.33percent" : "tag")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(showTyres ? theme.accent : theme.secondaryText)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(theme.pillSurface.opacity(0.92), in: Capsule())
-                                    .overlay(Capsule().stroke(theme.borderGradient, lineWidth: 1))
+                    let unit = TyrePressureUnit(rawValue: tyreUnitRaw) ?? .bar
+                    ForEach(topLayoutStore.config.stageBadges.filter(\.enabled)) { badge in
+                        let anchor = photoStore.anchor(for: badge.id, vin: vin)
+                        let resolved = StageBadgeResolver.resolve(
+                            badge: badge,
+                            car: car,
+                            snapshot: snapshot,
+                            tyreUnit: unit,
+                            showTyreTemperature: showTyreTemperature,
+                            theme: theme
+                        )
+                        StageMetricBadge(resolved: resolved, theme: theme)
+                            .onLongPressGesture(minimumDuration: 0.45) {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                onCustomizeBadges?()
                             }
-                        }
-                        Spacer()
+                            .position(
+                                x: anchor.x * w + dragOffset.width * 0.08,
+                                y: anchor.y * h + dragOffset.height * 0.06
+                            )
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 2)
                 }
             }
             .frame(maxHeight: 235)

@@ -320,6 +320,7 @@ enum StageBadgeResolver {
         car: Vehicle,
         snapshot: VehicleSnapshot,
         tyreUnit: TyrePressureUnit,
+        showTyreTemperature: Bool = true,
         theme: StudioTheme
     ) -> ResolvedStageBadge {
         if badge.fieldKey.hasPrefix("tyre:") {
@@ -334,7 +335,7 @@ enum StageBadgeResolver {
                 return ResolvedStageBadge(
                     valueText: tyre.pressureText(unit: tyreUnit),
                     unitText: tyreUnit.rawValue,
-                    subtitleText: "\(wheelName) · \(tyre.temperatureText)",
+                    subtitleText: showTyreTemperature ? "\(wheelName) · \(tyre.temperatureText)" : wheelName,
                     dotColor: isLow ? theme.statusWarn : theme.statusReady,
                     isWarning: isLow
                 )
@@ -364,7 +365,7 @@ enum StageBadgeResolver {
             return ResolvedStageBadge(
                 valueText: "—",
                 unitText: tyreUnit.rawValue,
-                subtitleText: "\(wheelName) · — ℃",
+                subtitleText: showTyreTemperature ? "\(wheelName) · — ℃" : wheelName,
                 dotColor: theme.tertiaryText,
                 isWarning: false
             )

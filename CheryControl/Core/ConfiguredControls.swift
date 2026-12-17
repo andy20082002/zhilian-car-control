@@ -68,11 +68,11 @@ public enum ControlLibrary {
         if action.hasPrefix("basic:"), let basic = VehicleAction(rawValue: String(action.dropFirst(6))) {
             return vehicle.supportsRemoteControl && !(vehicle.isPureElectric && [.engineStart, .engineStop].contains(basic)) && !(vehicle.isZhiyun && [.tailgateOpen, .tailgateClose].contains(basic))
         }
-        if vehicle.isZhiyun { return ["zhiyun:sunroofOpen", "zhiyun:sunroofVent", "zhiyun:sunroofClose", "zhiyun:trunkUnlock"].contains(action) }
+        if vehicle.isZhiyun { return ["zhiyun:sunroofOpen", "zhiyun:sunroofVent", "zhiyun:sunroofClose", "zhiyun:trunkUnlock", "zhiyun:electricTailgateOpen", "zhiyun:electricTailgateClose"].contains(action) }
         return !(vehicle.isPureElectric && action == "engine") && ControlCatalog.definitions[action] != nil && (vehicle.isNTSP || (vehicle.isDTSP && dtspActions.contains(action)) || (vehicle.isSTSP && stspActions.contains(action)))
     }
     public static func title(_ action: String) -> String {
-        let extras = [ConfiguredControl.qqChargingPageAction:"预约充电", "zhiyun:sunroofOpen":"打开天窗", "zhiyun:sunroofVent":"天窗通风", "zhiyun:sunroofClose":"关闭天窗", "zhiyun:trunkUnlock":"后备箱解锁"]
+        let extras = [ConfiguredControl.qqChargingPageAction:"预约充电", "zhiyun:sunroofOpen":"打开天窗", "zhiyun:sunroofVent":"天窗通风", "zhiyun:sunroofClose":"关闭天窗", "zhiyun:trunkUnlock":"后备箱解锁", "zhiyun:electricTailgateOpen":"打开电动尾门", "zhiyun:electricTailgateClose":"关闭电动尾门"]
         return extras[action] ?? definition(action)?.label ?? action
     }
     public static func icon(_ action: String) -> String {
@@ -111,7 +111,7 @@ public enum ControlLibrary {
         for (key, field) in spec.fields where field.required && spec.constants[key] == nil {
             guard control.parameters[key] != nil else { throw VehicleShortcutError("请填写「\(key)」") }
         }
-        _ = try ControlCatalog.validatedParameters(action: control.action, parameters: control.parameters, platform: vehicle.platform)
+        _ = try ControlCatalog.validatedParameters(action: control.action, parameters: control.parameters, platform: vehicle.protocolPlatform)
         if !spec.fields.isEmpty && spec.constants.isEmpty && control.parameters.isEmpty {
             throw VehicleShortcutError("请先配置操作参数。")
         }
@@ -176,8 +176,9 @@ public enum VehicleDataLibrary {
         "inspection": "/asd/v1/vehicle/inspection", "location": "/asd/v1/vehicle/location",
         "theft": "/asd/v1/vehicle/theft", "travel": "/asd/v1/vehicle/travel"
     ]
-    public static let titles = ["state":"完整车况", "permissions":"车辆权限", "charge":"充电信息", "driveRecords":"行程记录", "driveDay":"每日行程", "driveLast":"最近行程", "driveDetail":"最近行程详情", "driveState":"行程状态", "inspection":"车辆检测报告", "location":"最近车辆位置", "theft":"防盗信息", "travel":"出行信息"]
+    public static let titles = ["scenes":"车辆场景", "state":"完整车况", "permissions":"车辆权限", "charge":"充电信息", "driveRecords":"行程记录", "driveDay":"每日行程", "driveLast":"最近行程", "driveDetail":"最近行程详情", "driveState":"行程状态", "inspection":"车辆检测报告", "location":"最近车辆位置", "theft":"防盗信息", "travel":"出行信息"]
     public static func keys(for car: Vehicle) -> [String] {
+        if car.isJetour { return car.isSTSP ? ["state", "permissions", "scenes", "location"] : ["state", "location"] }
         if car.isQQ { return ["state", "charge"] }
         if car.isNTSP { return titles.keys.sorted() }
         if car.platform == "1" { return ["state", "permissions", "driveState", "driveLast", "driveDetail"] }

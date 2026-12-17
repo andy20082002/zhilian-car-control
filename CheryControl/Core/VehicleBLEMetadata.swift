@@ -9,6 +9,16 @@ public struct VehicleBLEMetadata: Hashable, Sendable, CustomStringConvertible, C
     public let pairCodeType: Int?
     public let bleNameType: Int?
     public let modelCode: String?
+    public let dkType: Int?
+    public let bleNamePrefix: String?
+    public let bleLocationType: Int?
+    public let bleAdvertisingType: Int?
+
+    var legacyCheryPreset: CheryLegacyBLEPreset? {
+        CheryLegacyBLEPreset.resolve(modelCode: modelCode, dkType: dkType,
+            prefix: bleNamePrefix, nameType: bleNameType, locationType: bleLocationType,
+            advertisingType: bleAdvertisingType, pairCodeType: pairCodeType)
+    }
 
     /// Accept only the selected vehicle's record and its optional customerData.
     /// Conflicting explicit values invalidate the whole metadata record; no
@@ -37,12 +47,20 @@ public struct VehicleBLEMetadata: Hashable, Sendable, CustomStringConvertible, C
             let pairType = try Self.uniqueIntegers(sources, key: "pairCodeType")
             let nameType = try Self.uniqueIntegers(sources, key: "bleNameType")
             let model = try Self.uniqueStrings(sources, keys: ["modelCode", "vehicleModel"], normalize: Self.model)
+            let dkType = try Self.uniqueIntegers(sources, key: "dkType")
+            let prefix = try Self.uniqueStrings(sources, keys: ["bleNamePrefix"], normalize: Self.model)
+            let location = try Self.uniqueIntegers(sources, key: "bleLocationType")
+            let advertising = try Self.uniqueIntegers(sources, key: "bleAdvertisingType")
             guard raw != nil || pairType != nil || nameType != nil || model != nil else { return nil }
             self.vin = vin
             rawIdentifier = raw
             pairCodeType = pairType
             bleNameType = nameType
             modelCode = model
+            self.dkType = dkType
+            bleNamePrefix = prefix
+            bleLocationType = location
+            bleAdvertisingType = advertising
         } catch {
             return nil
         }

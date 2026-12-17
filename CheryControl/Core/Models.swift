@@ -6,23 +6,29 @@ public struct Vehicle: Identifiable, Hashable, Sendable {
     public let cloudName: String
     public var name: String { VehicleAliases().name(vin: vin, fallback: cloudName) }
     public let platform: String
-    public var bleMetadata: VehicleBLEMetadata? = nil
+    public var sunroofType: String? = nil
     public var powertrain: String = "unknown"
+    public var bleMetadata: VehicleBLEMetadata? = nil
     public var powertrainLabel: String? {
         ["fuel": "燃油", "hybrid": "混动", "electric": "纯电"][powertrain]
     }
 
+    public var prefersClimateHomeControl: Bool { isPureElectric || powertrain == "hybrid" }
+
     public var isPureElectric: Bool { powertrain == "electric" || isQQ }
 
-    public var controlID: String { isQQ ? "qq:" + vin : (isZhiyun ? "zhiyun:" + vin : vin) }
+    public var controlID: String { if isJetour { return "jetour:" + vin }; return isQQ ? "qq:" + vin : (isZhiyun ? "zhiyun:" + vin : vin) }
     public var id: String { controlID }
     public var isNTSP: Bool { platform == "0" }
     public var isDTSP: Bool { platform == "1" }
-    public var isSTSP: Bool { platform == "2" }
+    public var isJetour: Bool { platform == "jetour" || platform == "jetour_ntsp" }
+    public var protocolPlatform: String { isJetour ? "2" : platform }
+    public var isSTSP: Bool { platform == "2" || platform == "jetour" }
     public var isQQ: Bool { platform == "qq" }
     public var isZhiyun: Bool { platform == "zhiyun" }
     public var supportsRemoteControl: Bool { isNTSP || isDTSP || isSTSP || isZhiyun || isQQ }
     public var platformLabel: String {
+        if isJetour { return platform == "jetour_ntsp" ? "捷途 NTSP · 只读" : "捷途 STSP" }
         if isQQ { return "奇瑞 QQ" }
         if isZhiyun { return "智云互联" }
         if isNTSP { return "NTSP 云端" }
@@ -51,6 +57,7 @@ public struct Vehicle: Identifiable, Hashable, Sendable {
             .first(where: { !$0.isEmpty }) ?? "我的奇瑞"
         let platform = json["platform"].text
         try self.init(vin: vin, name: name, platform: platform)
+        sunroofType = ["0", "1"].contains(json["sunroofType"].text) ? json["sunroofType"].text : nil
         bleMetadata = VehicleBLEMetadata(json, expectedVIN: vin)
         powertrain = try VehicleCapabilities.profile(json, protocolName: "chery")["powertrain"].text
         // Local Chery mapping confirmed by the 2026-11-30 pure-EV diagnostic sample.
@@ -178,6 +185,27 @@ public struct VehicleSnapshot: Equatable, Sendable {
             updatedAt = Self.stspTime(json["acquisitionTime"]) ?? Self.stspTime(json["uploadTime"]) ?? "未知"
         }
     }
+    /// Jetour telemetry uses distinct names for fuel, range, odometer and consumption.
+    /// Keep aliases scoped here; zero is a real reading, not a missing value.
+    public init(jetour json: JSON) {
+        var fields = json.object ?? [:]
+        for (source, target) in [("fuelLevel", "oilSurplus"), ("drivMileage", "mileageSurplus"),
+                                 ("mileage", "odometer"), ("avgFuelConsumption", "averageFuel")] {
+            let existing = fields[target] ?? .null
+            if existing == .null || existing.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                fields[target] = json[source]
+            }
+        }
+        self.init(stsp: .object(fields))
+        // Jetour's reported engine RPM is independent of vehicle power/gear enums.
+        // Positive valid RPM means running; explicit zero means stopped. Invalid/missing stays unknown.
+        if let rpm = Double(json["engineSpeedNow"].text), rpm.isFinite, (0...10000).contains(rpm) {
+            isEngineRunning = rpm > 0
+        }
+        let contacts = ["frontLeftDoor", "frontRightDoor", "backLeftDoor", "backRightDoor", "trunkDoor"]
+        closureReadings = VehicleClosureReading.from(.object(Dictionary(uniqueKeysWithValues: contacts.map { ($0, json[$0]) })))
+    }
+
     private static func stspTime(_ value: JSON) -> String? {
         let raw = value.text
         guard raw.utf8.allSatisfy({ (48...57).contains($0) }),

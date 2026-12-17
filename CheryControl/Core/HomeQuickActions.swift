@@ -28,9 +28,9 @@ public struct HomeQuickAction: Codable, Identifiable, Equatable, Sendable {
         guard let action, let provider, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, title.count <= 30 else {
             throw VehicleShortcutError("桌面操作配置无效，请重新选择操作。")
         }
-        let prefix = provider == .qq ? "qq:" : "zhiyun:"
+        let prefix = provider == .jetour ? "jetour:" : (provider == .qq ? "qq:" : "zhiyun:")
         let vin = provider != .chery && vehicleID.hasPrefix(prefix) ? String(vehicleID.dropFirst(prefix.count)) : vehicleID
-        let vehicle = try Vehicle(vin: vin, name: vehicleName, platform: provider == .qq ? "qq" : (provider == .zhiyun ? "zhiyun" : "0"))
+        let vehicle = try Vehicle(vin: vin, name: vehicleName, platform: provider == .jetour ? "jetour" : (provider == .qq ? "qq" : (provider == .zhiyun ? "zhiyun" : "0")))
         guard vehicle.controlID == vehicleID, ControlLibrary.allows("basic:" + action.rawValue, vehicle: vehicle) else { throw VehicleShortcutError("桌面操作的车辆与服务不匹配。") }
         try VehicleShortcutPolicy.validate(temperature: temperature, minutes: minutes)
         if provider == .qq { _ = try QQControlPolicy.action(action, temperature: temperature, minutes: minutes) }

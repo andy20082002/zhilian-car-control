@@ -14,7 +14,7 @@ object DiagnosticRedactor {
     private fun normalize(key: String)=key.lowercase().filter { it.isLetterOrDigit() }
     private fun sensitive(key: String): Boolean {
         val n=normalize(key)
-        return n in setOf("globalid","loginname","validatecode","telephone","iv","sign","key","lat","lon","lng","hostname","iccid","imei","imsi","blemac","mac","macaddress","sn","serialnumber","licensenum","licenseplate","platenumber","owner") ||
+        return n in setOf("pcode","globalid","loginname","validatecode","telephone","iv","sign","key","lat","lon","lng","hostname","iccid","imei","imsi","blemac","mac","macaddress","sn","serialnumber","licensenum","licenseplate","platenumber","owner") ||
             listOf("token","password","passwd","secret","authorization","cookie","signature","deviceid","devicecode","userid","username","mobile","phone","latitude","longitude","location","coordinate","address","email","verification","verifycode","slideverify","captcha","smscode","passcode","otp","idcard","certno","realname","ownername","nickname","random","encryptparam","ciphertext").any { n.contains(it) }
     }
     private fun pii(value: String)=value.replace(Regex("(?<![A-Za-z0-9])[A-HJ-NPR-Z0-9]{13}([A-HJ-NPR-Z0-9]{4})(?![A-Za-z0-9])"),"[VIN…$1]")

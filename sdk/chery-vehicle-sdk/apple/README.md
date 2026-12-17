@@ -1,4 +1,4 @@
-# Apple / Swift 0.15.1
+# Apple / Swift 0.17.1
 
 新增 [STSP平台2车况、权限、常用控制与原始指令实验入口](../docs/stsp.md)，新增控制尚未实车验证。
 
@@ -93,6 +93,12 @@ DTSP 的 seq 由服务端生成；本地宿主扩展会先回调 platform=1、�
 
 本地 STSP 宿主扩展：SDKauth 完成后、remoteControl 发送前调用 `beforeSubmit`，先保存 platform=2 的空 sendId 占位票据；回调写入失败阻止发送。取得服务端 sendId 后由宿主持久化真实票据。失联时保留占位记录，不伪造回执编号，不自动重发。离线参数编辑器支持平台 2，空调/发动机不要求 NTSP 的时长字段；generic lock 按 lockType 区分锁车与解锁。
 
+## App 本地移植：小程序短信登录测试
+
+根据新 SDK 目录 Python `mini_program.py` 的 source=21 通道移植为 Swift。`CheryClient(..., loginChannel: .miniProgram)` 使用普通 JSON/query（HTTPS），不带 App AES 信封、terminal 或设备字段。短信模板 ASYNC_VERIFICATION_CODE，版本4.0.0、client_id=bigapp；登录 tenantId=CHERY、source=21、isCreatePassword=false，验证码保留前导零。未提供滑块证明时省略该字段。
+
+Session 的可选 auth_channel 兼容旧 App 缓存，禁止跨通道导入。受保护请求明确401/601才清除该通道内存会话，不自动刷新 App token 或重放请求；失败登录保留原会话。App 使用独立钥匙串会话、共用未确认指令保护，并保留原登录与蓝牙逻辑。车辆列表、SDK换票、令牌手动刷新及后续车况/车控链路仍待实测，不承诺不会挤掉官方 App 会话。64项SDK合成测试通过，未向真实手机号发码或控制车辆。
+
 ### 开发版 STSP 常用控制与能力判断
 
 现有命名控制入口增加 `find_car`、`sunroof`、`charge_start_stop_control`、`steering_wheel_control`，并保留独立 `seat` 控制。参数、类型和限制见[统一映射表](../docs/stsp.md#开发版常用控制)。本版尚未实车验证。能力查询使用 permissions 的原始 STSP funs 结果，纯解析入口与三态语义见[能力视图](../docs/vehicle-capabilities.md#stsp-功能清单与能力视图)；功能列出不等于账号授权、物理硬件或可执行。
@@ -103,3 +109,9 @@ DTSP 的 seq 由服务端生成；本地宿主扩展会先回调 platform=1、�
 
 
 可选无 WebView 验证：见[六端接入及自托管部署](../docs/browserless-captcha.md)。此功能需显式配置；原人工滑块接口继续可用。
+
+## 捷途 v0.17.1
+
+`JetourAccountClient` 提供密码/短信登录；`JetourSTSPClient.fromSession` 恢复独立的捷途会话。支持车辆、车况、权限、场景、显式云端控制及原票据回执，须提供本车 modelCode。详见 [捷途文档](../docs/jetour-stsp.md)。保留本项目已有奇瑞登录兼容补丁。
+
+捷途账号默认使用 App 加密流程；Java 兼容模式须显式选择，不自动回退或重发短信。

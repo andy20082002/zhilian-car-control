@@ -29,7 +29,7 @@ interface VehicleGateway {
  fun logout()
 }
 object VehicleProviders {
- fun active(c: Context)=c.getSharedPreferences("preferences",Context.MODE_PRIVATE).getString("vehicleProvider","chery").let {if(it in setOf("chery","zhiyun","qq")) it!! else "chery"}
- fun title(provider: String)=when(provider) {"zhiyun"->"智云互联";"qq"->"奇瑞QQ";else->"奇瑞汽车"}
- fun service(c: Context,provider: String=active(c)): VehicleGateway=when(provider) {"zhiyun"->ZhiyunVehicleService.shared(c);"qq"->QQVehicleService.shared(c);else->VehicleService.shared(c)}
+ fun active(c: Context)=c.getSharedPreferences("preferences",Context.MODE_PRIVATE).getString("vehicleProvider","chery").let {if(it in setOf("chery","zhiyun","qq","jetour")) it!! else "chery"}
+ fun title(provider: String)=when(provider) {"jetour"->"捷途汽车";"zhiyun"->"智云互联";"qq"->"奇瑞QQ";else->"奇瑞汽车"}
+ fun service(c: Context,provider: String=active(c)): VehicleGateway=when(provider) {"jetour"->JetourVehicleService.shared(c);"zhiyun"->ZhiyunVehicleService.shared(c);"qq"->QQVehicleService.shared(c);else->VehicleService.shared(c)}
 }

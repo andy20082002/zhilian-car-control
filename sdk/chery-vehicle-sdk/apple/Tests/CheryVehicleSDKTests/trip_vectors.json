@@ -1,0 +1,217 @@
+{
+  "schema_version": 1,
+  "vin": "LVVTEST0000000001",
+  "zhiyun": {
+    "global_id": "synthetic-global-trip",
+    "service": "973",
+    "default_request": {
+      "vin": "LVVTEST0000000001",
+      "searchDateId": ""
+    },
+    "cursor_request": {
+      "vin": "LVVTEST0000000001",
+      "searchDateId": "cursor-demo"
+    },
+    "vehicle": {
+      "vin": "LVVTEST0000000001",
+      "is_tracks_open": "1",
+      "dateList": []
+    },
+    "data": {
+      "dateList": [
+        {
+          "date": "2026-12-11",
+          "curDate": "05",
+          "list": []
+        },
+        {
+          "date": "2026-12-12",
+          "curDate": "06",
+          "list": [
+            {
+              "startTime": "08:10",
+              "endTime": "08:20",
+              "mileage": "3.2",
+              "distance": "10分钟",
+              "points": [
+                {
+                  "lat": "0.000000",
+                  "lon": "0.000000"
+                },
+                {
+                  "lat": "0.000001",
+                  "lon": "0.000001"
+                }
+              ],
+              "unknownField": {
+                "keep": true
+              }
+            },
+            {
+              "startTime": "09:10",
+              "endTime": "09:12",
+              "mileage": "0",
+              "distance": "2分钟",
+              "points": []
+            }
+          ]
+        }
+      ],
+      "unknownTopLevel": "preserved"
+    },
+    "valid_empty_data": {
+      "dateList": []
+    },
+    "valid_optional_lists": {
+      "dateList": [
+        {
+          "date": "2026-12-11"
+        },
+        {
+          "date": "2026-12-12",
+          "list": null
+        }
+      ]
+    },
+    "malformed_data": [
+      null,
+      [],
+      {},
+      {
+        "dateList": null
+      },
+      {
+        "dateList": {}
+      },
+      {
+        "dateList": [
+          null
+        ]
+      },
+      {
+        "dateList": [
+          {
+            "list": {}
+          }
+        ]
+      },
+      {
+        "dateList": [
+          {
+            "list": [
+              null
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "ntsp": {
+    "routes": {
+      "state": "/asd/v1/vehicle/drive/record/state",
+      "week": "/asd/v1/vehicle/drive/record",
+      "day": "/asd/v1/vehicle/drive/record/day",
+      "last": "/asd/v1/vehicle/drive/record/last",
+      "detail": "/asd/v1/vehicle/drive/record/last/detail"
+    },
+    "request": {
+      "vin": "LVVTEST0000000001"
+    },
+    "data": {
+      "state": {
+        "switchState": 0,
+        "positionSwitchState": 1
+      },
+      "week": {
+        "dataList": [
+          {
+            "date": "2030-01-07"
+          },
+          {
+            "date": "2030-01-08"
+          }
+        ],
+        "unknown": true
+      },
+      "last": {
+        "consumeTime": "10",
+        "distance": "3.2",
+        "distanceSum": "0.0",
+        "consumeTimeSum": "0"
+      },
+      "detail": {
+        "distance": "10分钟",
+        "mileage": "3.2",
+        "points": [
+          {
+            "lat": "0.000000",
+            "lon": "0.000000"
+          },
+          {
+            "lat": "0.000001",
+            "lon": "0.000001"
+          }
+        ]
+      },
+      "day": {
+        "dataList": [
+          {
+            "id": 1,
+            "curDate": "2030-01-07",
+            "startTime": "2030-01-07 08:00:00",
+            "endTime": "2030-01-07 08:10:00",
+            "distance": "10",
+            "runningTime": "10.000000",
+            "mileage": "3.200",
+            "startPlace": "0.000000,0.000000",
+            "endPlace": "0.000001,0.000001",
+            "points": [
+              {
+                "lat": "0.000000",
+                "lon": "0.000000"
+              },
+              {
+                "lat": "0.000001",
+                "lon": "0.000001"
+              }
+            ],
+            "unknownField": {
+              "keep": true
+            }
+          },
+          {
+            "id": 2,
+            "curDate": "2030-01-07",
+            "startTime": "2030-01-07 09:00:00",
+            "endTime": "2030-01-07 09:05:00",
+            "distance": "5",
+            "runningTime": "5.000000",
+            "mileage": "1.250",
+            "points": []
+          }
+        ]
+      }
+    },
+    "day": "2030-01-07",
+    "day_request": {
+      "vin": "LVVTEST0000000001",
+      "day": "2030-01-07"
+    },
+    "dtsp_day_request": {
+      "vin": "LVVTEST0000000001",
+      "searchDate": "2030-01-07"
+    },
+    "invalid_days": [
+      "",
+      "2030-1-07",
+      "2030-02-29",
+      "2000-02-30",
+      "1900-02-29",
+      "1500-02-29",
+      "0000-01-01",
+      "2030-01-07\n",
+      "2030-01-07T00:00:00",
+      "2030-01-07/../08"
+    ]
+  }
+}

@@ -44,6 +44,7 @@ struct ThemeSettingsView: View {
     @EnvironmentObject var theme: AppThemeStore
     @Environment(\.appAccent) private var themeAccent
     @AppStorage("chery.showTyreStrip") private var showTyres = true
+    @AppStorage("chery.showTyreTemperature") private var showTyreTemperature = true
     @AppStorage("chery.tyrePressureUnit") private var pressureUnit = TyrePressureUnit.bar.rawValue
     @State private var input = ""
     private let presets = [("薄荷", "9EF0B5"), ("海蓝", "6DB8FF"), ("紫罗兰", "BD9BFF"), ("樱粉", "FF9CC5"), ("琥珀", "F4C267"), ("青绿", "4DDCC8")]
@@ -81,7 +82,8 @@ struct ThemeSettingsView: View {
                 }.padding(.vertical, 6)
             }
             Section("胎压条") {
-                Toggle("首页显示胎压与胎温", isOn: $showTyres)
+                Toggle("首页显示胎压", isOn: $showTyres)
+                Toggle("显示胎温", isOn: $showTyreTemperature)
                 Picker("胎压单位", selection: $pressureUnit) {
                     ForEach(TyrePressureUnit.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
                 }

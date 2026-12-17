@@ -117,7 +117,23 @@ public actor ZhiyunVehicleService: VehicleServing {
         }
     }
     public func submit(_ action: VehicleAction, vin: String, airTemp: Int = 24, airMinutes: Int = 10) async throws -> CommandTicket {
-        try await submitProtected(action: action.rawValue, vin: vin) { car in
+        if action == .tailgateOpen || action == .tailgateClose {
+            let permissions = try? await client.permissions(vin: vin)
+            let hasElectric = (try? permissions.flatMap { try VehicleCapabilities.zhiyunPermission($0, path: ["2", "207", action == .tailgateOpen ? "20701" : "20702"]) }) == true
+            if hasElectric {
+                let ctrlAction = action == .tailgateOpen ? "zhiyun:electricTailgateOpen" : "zhiyun:electricTailgateClose"
+                let title = action == .tailgateOpen ? "打开电动尾门" : "关闭电动尾门"
+                return try await submitConfigured(ConfiguredControl(title: title, action: ctrlAction, parameters: [:]), vin: vin)
+            }
+            if action == .tailgateOpen {
+                return try await submitConfigured(
+                    ConfiguredControl(title: "后备箱解锁", action: "zhiyun:trunkUnlock", parameters: [:]),
+                    vin: vin
+                )
+            }
+            throw VehicleShortcutError("当前车辆权限列表未开通电动尾门，仅支持后备箱解锁。")
+        }
+        return try await submitProtected(action: action.rawValue, vin: vin) { car in
             try Self.command(action, car: car, temperature: airTemp, minutes: airMinutes)
         }
     }
@@ -127,22 +143,36 @@ public actor ZhiyunVehicleService: VehicleServing {
             try ControlLibrary.validate(control, vehicle: vehicle)
             let path: [String]?
             let command: ZhiyunCommand
+            let denyMessage: String
             switch control.action {
-            case "zhiyun:trunkUnlock": path = ["2", "205", "20502"]; command = .trunkUnlock
-            case "zhiyun:sunroofOpen": path = nil; command = .sunroofOpen
-            case "zhiyun:sunroofVent": path = nil; command = .sunroofVent
-            case "zhiyun:sunroofClose": path = nil; command = .sunroofClose
+            case "zhiyun:trunkUnlock":
+                path = ["2", "205", "20502"]; command = .trunkUnlock
+                denyMessage = "服务端未确认后备箱解锁权限，未发送控制。"
+            case "zhiyun:electricTailgateOpen":
+                path = ["2", "207", "20701"]; command = .electricTailgateOpen
+                denyMessage = "服务端未确认电动尾门权限，未发送控制。"
+            case "zhiyun:electricTailgateClose":
+                path = ["2", "207", "20702"]; command = .electricTailgateClose
+                denyMessage = "服务端未确认电动尾门权限，未发送控制。"
+            case "zhiyun:sunroofOpen":
+                path = ["2", "209"]; command = .sunroofOpen
+                denyMessage = "服务端未确认天窗控制权限，未发送控制。"
+            case "zhiyun:sunroofVent":
+                path = ["2", "209"]; command = .sunroofVent
+                denyMessage = "服务端未确认天窗控制权限，未发送控制。"
+            case "zhiyun:sunroofClose":
+                path = ["2", "209"]; command = .sunroofClose
+                denyMessage = "服务端未确认天窗控制权限，未发送控制。"
             default: throw CheryError.unsupported
             }
             if let path {
                 let permissions = try await client.permissions(vin: vin)
                 guard try VehicleCapabilities.zhiyunPermission(permissions, path: path) == true else {
-                    throw VehicleShortcutError("服务端未确认后备箱解锁权限，未发送控制。")
+                    throw VehicleShortcutError(denyMessage)
                 }
-            } else {
-                guard ["0", "1"].contains(car["sunroofType"].text) else {
-                    throw VehicleShortcutError("该车缺少有效天窗类型，未发送控制。")
-                }
+            }
+            if control.action.hasPrefix("zhiyun:sunroof"), !["0", "1"].contains(car["sunroofType"].text) {
+                throw VehicleShortcutError("该车缺少有效天窗类型，未发送控制。")
             }
             return command
         }
@@ -193,6 +223,7 @@ public actor ZhiyunVehicleService: VehicleServing {
     private static func sdkTicket(_ ticket: CommandTicket) -> ZhiyunTicket {
         let instruction: String
         if ticket.action == "zhiyun:trunkUnlock" { return ZhiyunTicket(vin: ticket.vin, sequence: ticket.seq, instruction: "1106") }
+        if ticket.action.hasPrefix("zhiyun:electricTailgate") { return ZhiyunTicket(vin: ticket.vin, sequence: ticket.seq, instruction: "1108") }
         if ticket.action.hasPrefix("zhiyun:sunroof") { return ZhiyunTicket(vin: ticket.vin, sequence: ticket.seq, instruction: "1109") }
         switch VehicleAction(rawValue: ticket.action) {
         case .lock, .unlock: instruction = "1104"

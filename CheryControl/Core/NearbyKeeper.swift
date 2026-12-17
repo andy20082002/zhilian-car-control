@@ -24,8 +24,8 @@ final class NearbyKeeper: NSObject, CBCentralManagerDelegate {
     static let shared = NearbyKeeper()
 
     /// 车端广播名前缀。只认自家的车，别的一律不看。
-    /// 从下发配置读，严格模式下没有配置时为空串 —— 任何广播都不会唤醒。
-    private var prefix: String { DKProfileStore.active?.blePrefix ?? (DKProfileStore.strictMode ? "" : "CHR") }
+    /// 没有本车资料时前缀为空串 —— 任何广播都不会唤醒。
+    private var prefix: String { DKProfileStore.active?.blePrefix ?? "" }
     /// 低于这个值不叫醒循环。默认 -78，大约对应贴着车 2–3 米
     /// （实测车边 -68 ~ -78，楼上是 -98 ~ -101），比原来的 -82 收紧一点，少在楼上白连。
     /// 随配置下发，远端可调。

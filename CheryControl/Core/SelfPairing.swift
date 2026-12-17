@@ -1,6 +1,32 @@
 import Foundation
 import CryptoKit
 
+/// The Chery car-list enum is not the enum of Ingeek SDK 3.0.9.
+/// The original Chery wrapper configures SDK name type 2 for its M1E
+/// multi-peripheral branch. That SDK selects the double-SHA256 pairing
+/// algorithm by its SDK name type, without a cloud pairCodeType field.
+/// Keep this observed contract narrow; an unknown model or a name value alone
+/// must not select a pairing algorithm. The original cloud values stay intact.
+enum CheryLegacyBLEPreset: String {
+    case m1eAndroid309 = "chery-m1e-android309-v1"
+    case m1efl1Android309 = "chery-m1efl1-android309-v1"
+
+    static func resolve(modelCode: String?, dkType: Int?, prefix: String?,
+                        nameType: Int?, locationType: Int?, advertisingType: Int?,
+                        pairCodeType: Int?) -> Self? {
+        guard dkType == 1, prefix == "CHR",
+              nameType == 1, locationType == 1, advertisingType == 1,
+              pairCodeType == nil || pairCodeType == 2 else { return nil }
+        switch modelCode {
+        case "M1E": return .m1eAndroid309
+        case "M1EFL1": return .m1efl1Android309
+        default: return nil
+        }
+    }
+
+    var sdkNameType: Int { 2 }
+}
+
 /// 自研版的设备身份校验，对应 CheryBLEKeySDK 的 `IngeekBLETarget`（`bleNameType=2`）。
 ///
 /// 原厂方案：把原始六字节 `bleId` 做 SHA256，取前六字节转十二位十六进制，

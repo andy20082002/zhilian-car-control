@@ -2,7 +2,29 @@ import Foundation
 import CryptoKit
 import CoreFoundation
 
-/// Explicit operations00→35→31 only. No BLE, activation, key sharing or operation32.
+/// Read-only vehicle identity returned by operation 37. It carries the inputs a
+/// pairing code is derived from, so it is printed redacted only.
+public struct IngeekVehicleInfoRecord: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let vin: String
+    /// `bleId` field normalized to twelve uppercase hex digits, when parseable.
+    public let bleIdentifier: String?
+    /// `bleMac` field normalized to twelve uppercase hex digits, when parseable.
+    public let bleMAC: String?
+    public let serial: String?
+    public let factoryNumber: String?
+    /// `keyFactor` is reported as presence only: its content is never returned,
+    /// logged or persisted, because its purpose is not verified for this branch.
+    public let hasKeyFactor: Bool
+
+    public var description: String {
+        let present = (bleMAC != nil || bleIdentifier != nil) ? "present" : "absent"
+        return "IngeekVehicleInfoRecord(vin:…\(vin.suffix(4)),ble:\(present))"
+    }
+    public var debugDescription: String { description }
+}
+
+/// Explicit operations 00→35→31 plus the read-only 37. No BLE, activation,
+/// key sharing or operation 32.
 /// A session is bound to one account, application configuration and locally owned target identity.
 public actor IngeekProvisioningClient {
     public typealias SessionPersistence = @Sendable (IngeekProvisioningSession) async throws -> Void
@@ -42,6 +64,19 @@ public actor IngeekProvisioningClient {
         }
     }
     public func exportSession() -> IngeekProvisioningSession? { session }
+
+    /// Rotates only the account SDK token used by later 35/31 requests.
+    /// The SDK token is the sole credential that expires between operations, while the
+    /// authorization, binding and target identity must stay untouched: the token is not
+    /// part of the binding, so an unchanged binding proves the account, configuration and
+    /// local identity are still the ones this session was established with.
+    public func updateCredentials(_ credentials: IngeekProvisioningCredentials) throws {
+        guard let saved = session else { throw IngeekProvisioningError.notInitialized }
+        guard saved.binding == (try Self.binding(configuration, credentials, saved.target)) else {
+            throw IngeekProvisioningError.bindingMismatch
+        }
+        self.credentials = credentials
+    }
     public func status() -> IngeekProvisioningStatus {
         if currentStatus.stage == "statusRead" {
             guard let checked = freshStatus,
@@ -94,8 +129,9 @@ public actor IngeekProvisioningClient {
             if let returnedVIN = clear["vin"] { guard (returnedVIN as? String) == vin else { throw IngeekProvisioningError.bindingMismatch } }
             if let returnedUser = clear["userid"] { guard Self.userIDString(returnedUser) == credentials?.dtspUserID else { throw IngeekProvisioningError.bindingMismatch } }
             guard let state = Self.integer(clear["status"]) else { throw IngeekProvisioningError.malformedResponse }
+            let keyType = Self.integer(clear["type"])
             freshStatus = (vin,clear["keyId"] as? String ?? "",state,ProcessInfo.processInfo.systemUptime)
-            currentStatus = .init("statusRead",vin:vin,keyStatus:state,message:Self.statusMessage(state),
+            currentStatus = .init("statusRead",vin:vin,keyStatus:state,keyType:keyType,message:Self.statusMessage(state),
                 allowsDownloadOverride:session?.downloadAttempts[vin] == nil ? nil : false)
             session?.stage = "statusRead"; try await persist()
             return currentStatus
@@ -103,6 +139,55 @@ public actor IngeekProvisioningClient {
             currentStatus = .init("rejected",vin:vin,message:"钥匙状态查询未完成；不会自动重试")
             throw error
         }
+    }
+
+    /// Operation 37: read the vehicle's BLE identity by VIN.
+    ///
+    /// The vendor SDK uses this before connecting whenever its local MAC cache is
+    /// empty, because the vehicle list is not guaranteed to carry `bleMac`. It is
+    /// a read-only query: nothing is downloaded, no key material is stored, and
+    /// the provisioning stage is left untouched. It still requires the
+    /// authorization issued by operation 00, since that is the credential the
+    /// server checks for every non-00 operation.
+    public func vehicleInfo(vin: String) async throws -> IngeekVehicleInfoRecord {
+        try begin(); defer { active = false }
+        try ready(vin: vin)
+        let response = try await request(operation: "37", parameters: ["vin": vin])
+        let payload = try clearPayload(response)
+        if let returned = Self.fieldText(payload["vin"]), returned.uppercased() != vin {
+            throw IngeekProvisioningError.bindingMismatch
+        }
+        return IngeekVehicleInfoRecord(
+            vin: vin,
+            bleIdentifier: Self.normalizedIdentifier(Self.fieldText(payload["bleId"])),
+            bleMAC: Self.normalizedIdentifier(Self.fieldText(payload["bleMac"])),
+            serial: Self.fieldText(payload["bleSn"]),
+            factoryNumber: Self.fieldText(payload["factoryNo"]),
+            hasKeyFactor: Self.fieldText(payload["keyFactor"]) != nil)
+    }
+
+    /// Operation 50: fetch phone-model RSSI calibration data (`signalVal` / `type`) for PEPS in-cabin localization.
+    public func calibration(vin: String, brand: String, model: String, system: String) async throws -> IngeekCalibrationRecord {
+        try begin(); defer { active = false }
+        try ready(vin: vin)
+        let params: [String: String] = [
+            "vin": vin,
+            "brand": brand,
+            "model": model,
+            "system": system
+        ]
+        let response = try await request(operation: "50", parameters: params)
+        let payload = try clearPayload(response)
+        let signal = Self.fieldText(payload["signalVal"])
+            ?? Self.fieldText(payload["calibration"])
+            ?? Self.fieldText(payload["data"])
+        let typeVal = Self.integer(payload["type"])
+        return IngeekCalibrationRecord(
+            vin: vin,
+            signalVal: signal,
+            calibrationType: typeVal,
+            payloadKeys: payload.keys.sorted()
+        )
     }
 
     /// Download is permitted only once after a fresh status1/2 for the same VIN.
@@ -179,7 +264,7 @@ public actor IngeekProvisioningClient {
          "system":configuration.system,"model":configuration.model,"brand":configuration.brand]
     }
     private func request(operation: String, parameters: [String:String], publicData: [String:String]? = nil) async throws -> [String:Any] {
-        guard ["00","35","31"].contains(operation), let saved = session, let credentials else { throw IngeekProvisioningError.notInitialized }
+        guard ["00","35","31","37","50"].contains(operation), let saved = session, let credentials else { throw IngeekProvisioningError.notInitialized }
         let generation = saved.binding
         let protected = try cipher.encryptUTF8(Self.encode(parameters))
         var body: [String:Any] = ["operation":operation,"parameters":protected]
@@ -227,6 +312,28 @@ public actor IngeekProvisioningClient {
         (allowEmpty || !value.isEmpty) && value.utf8.count <= 8192 && !value.utf8.contains(13) && !value.utf8.contains(10)
     }
     private static func validVIN(_ vin: String) -> Bool { vin.range(of:"^[A-HJ-NPR-Z0-9]{17}$",options:.regularExpression) != nil }
+    /// Operation 37 fields are strings in the vendor contract; anything else is absent.
+    private static func fieldText(_ value: Any?) -> String? {
+        guard let text = value as? String else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+    /// Accepts bare twelve-digit hex or six exact MAC octets; never repairs a
+    /// malformed value. An unparseable field is reported as absent, not guessed.
+    private static func normalizedIdentifier(_ text: String?) -> String? {
+        guard let text else { return nil }
+        var value = text.uppercased()
+        if value.hasPrefix("0X") { value.removeFirst(2) }
+        if value.contains(":") || value.contains("-") {
+            let separator: Character = value.contains(":") ? ":" : "-"
+            let octets = value.split(separator: separator, omittingEmptySubsequences: false)
+            guard octets.count == 6,
+                  octets.allSatisfy({ $0.count == 2 && $0.allSatisfy({ $0.isASCII && $0.isHexDigit }) }) else { return nil }
+            value = octets.joined()
+        }
+        guard value.count == 12, value.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+        return value
+    }
     private static func userIDString(_ value: Any?) -> String? {
         if let text = value as? String { return text }
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),

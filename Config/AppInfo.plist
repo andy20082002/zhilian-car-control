@@ -4,8 +4,6 @@
 <dict>
 	<key>CheryWidgetAppGroup</key>
 	<string>$(CHERY_APP_GROUP)</string>
-	<key>DKStrictProfile</key>
-	<true/>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>mqqapi</string>
@@ -17,12 +15,19 @@
 		<true/>
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>用于连接已授权车辆的蓝牙钥匙。</string>
+	<string>用于与车辆建立蓝牙钥匙连接，在车旁完成认证与解锁。</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>用于连接已授权车辆。</string>
+	<string>用于与车辆建立蓝牙钥匙连接。</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>用于发送车辆控制指令前验证你的身份。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>用于在车旁连接车辆蓝牙钥匙。</string>
 	<key>SupporterFeedURL</key>
 	<string>$(CHERY_SUPPORTER_FEED_URL)</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+		<string>bluetooth-peripheral</string>
+	</array>
 </dict>
 </plist>

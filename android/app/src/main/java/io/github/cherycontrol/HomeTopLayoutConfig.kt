@@ -337,7 +337,8 @@ object HomeTopLayoutStore {
         car: JSONObject,
         snapshot: JSONObject,
         tyreUnit: String,
-        ui: UiKit
+        ui: UiKit,
+        showTyreTemperature: Boolean = true
     ): ResolvedStageBadge {
         if (badge.fieldKey.startsWith("tyre:")) {
             val pos = badge.fieldKey.removePrefix("tyre:")
@@ -348,7 +349,7 @@ object HomeTopLayoutStore {
                 return ResolvedStageBadge(
                     valueText = tyre.pressureText(tyreUnit),
                     unitText = tyreUnit,
-                    subtitleText = "$wheelName · ${tyre.temperatureText}",
+                    subtitleText = if(showTyreTemperature) "$wheelName · ${tyre.temperatureText}" else wheelName,
                     dotColor = if (isLow) ui.orange else ui.ready,
                     isWarning = isLow
                 )

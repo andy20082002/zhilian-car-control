@@ -43,6 +43,7 @@ enum SelfPairingConfigurationStore {
         let target: SelfKeyTarget
         let pairCodeType: Int?
         let bleNameType: Int?
+        let legacyPreset: CheryLegacyBLEPreset?
     }
 
     /// Recover only this VIN's known target. An explicitly entered malformed
@@ -66,7 +67,7 @@ enum SelfPairingConfigurationStore {
         // A pairCodeType or dkType value is not a substitute for bleNameType.
         if let metadata {
             guard let raw = nonempty(metadata.rawIdentifier) else { throw ConfigurationError.missingIdentifier }
-            return try derivedName(raw: raw, nameType: metadata.bleNameType)
+            return try derivedName(raw: raw, nameType: metadata.legacyCheryPreset?.sdkNameType ?? metadata.bleNameType)
         }
         if let profile, let raw = nonempty(profile.rawBLEIdentifier) {
             return try derivedName(raw: raw, nameType: profile.bleNameType)
@@ -77,21 +78,62 @@ enum SelfPairingConfigurationStore {
 
     /// A read-only cloud result contributes inputs, never a new key or a
     /// guessed algorithm. Unknown types remain absent in the saved record.
-    static func record(metadata: VehicleBLEMetadata, vin: String, expectedName: String) throws {
+    static func record(metadata: VehicleBLEMetadata, vin: String, expectedName: String,
+                       verifiedVehicleList: Bool = false) throws {
         let vin = try canonicalVIN(vin)
         guard try canonicalVIN(metadata.vin) == vin else { throw ConfigurationError.targetMismatch }
         let expected = try Self.expectedName(vin: vin, explicitName: expectedName, metadata: metadata)
         guard let raw = nonempty(metadata.rawIdentifier) else { throw ConfigurationError.missingIdentifier }
         let target = try SelfKeyTarget(rawIdentifier: raw, advertisedSuffix: String(expected.dropFirst(3)))
         var record: [String: Any] = [
-            "version": 1, "vin": vin, "expectedName": expected,
+            "version": 2, "vin": vin, "expectedName": expected,
             "rawIdentifier": target.rawIdentifier
         ]
         if let type = metadata.pairCodeType { record["pairCodeType"] = type }
         if let type = metadata.bleNameType { record["bleNameType"] = type }
         if let model = nonempty(metadata.modelCode) { record["modelCode"] = model }
+        if let type = metadata.dkType { record["dkType"] = type }
+        if let prefix = metadata.bleNamePrefix { record["bleNamePrefix"] = prefix }
+        if let type = metadata.bleLocationType { record["bleLocationType"] = type }
+        if let type = metadata.bleAdvertisingType { record["bleAdvertisingType"] = type }
+        if let preset = metadata.legacyCheryPreset {
+            // A page reload / a selected cached car must not establish new
+            // protocol provenance. Only a successful Chery list read may do
+            // that. An identical previously verified snapshot survives reload.
+            var previous = UserDefaults.standard.dictionary(forKey: cloudPrefix + vin) ?? [:]
+            let previousPreset = previous.removeValue(forKey: "legacyPreset") as? String
+            let sameSnapshot = previousPreset == preset.rawValue && NSDictionary(dictionary: previous).isEqual(to: record)
+            if verifiedVehicleList || sameSnapshot { record["legacyPreset"] = preset.rawValue }
+        }
         // Explicit unsupported types are retained so an old manual type 2
         // cannot hide the latest cloud declaration during resolve/save.
+        UserDefaults.standard.set(record, forKey: cloudPrefix + vin)
+    }
+
+    /// 写入一条来自 operation 37 的已核实原始 ID。
+    ///
+    /// 名称由「原始 ID + 名称类型」确定性派生，所以类型必须显式给 2，或取本车
+    /// 有效配置里已声明的 2；两者都没有就整条拒绝，绝不用 ID 猜类型。
+    /// 已记录的配对码类型不会因为这次补全被清掉。
+    static func record(rawIdentifier: String, nameType: Int?, vin: String) throws {
+        let vin = try canonicalVIN(vin)
+        guard let declared = nameType ?? freshProfile(vin: vin)?.bleNameType else {
+            throw ConfigurationError.missingNameType
+        }
+        guard declared == 2 else { throw ConfigurationError.unsupportedNameType }
+        guard let raw = SelfKeyTarget.normalized(rawIdentifier) else {
+            throw SelfKeyTarget.ValidationError.badIdentifier
+        }
+        let expected = try canonicalName("CHR" + SelfKeyTarget.derivedSuffix(forRaw: raw))
+        let target = try SelfKeyTarget(rawIdentifier: raw, advertisedSuffix: String(expected.dropFirst(3)))
+        var record: [String: Any] = [
+            "version": 1, "vin": vin, "expectedName": expected,
+            "rawIdentifier": target.rawIdentifier, "bleNameType": declared,
+            "identifierSource": "operation37"
+        ]
+        if let type = freshProfile(vin: vin)?.pairCodeType ?? (try? cloudRecord(vin: vin))?.pairCodeType {
+            record["pairCodeType"] = type
+        }
         UserDefaults.standard.set(record, forKey: cloudPrefix + vin)
     }
 
@@ -128,6 +170,7 @@ enum SelfPairingConfigurationStore {
         var localPairCodeType: Int?
         var localConfirmed = false
         var legacyPresent = false
+        var algorithmSource: PairCode.Configuration.Source?
     }
 
     static func diagnostics(vin: String) -> Diagnostics {
@@ -148,6 +191,9 @@ enum SelfPairingConfigurationStore {
             result.localConfirmed = nonempty(record["confirmedRawIdentifier"] as? String) != nil
         }
         result.legacyPresent = nonempty(UserDefaults.standard.string(forKey: legacyRawPrefix + vin)) != nil
+        if let name = try? expectedName(vin: vin), let resolved = try? resolve(vin: vin, expectedName: name) {
+            result.algorithmSource = resolved.source
+        }
         return result
     }
 
@@ -162,11 +208,16 @@ enum SelfPairingConfigurationStore {
         let defaults = UserDefaults.standard
         let profiles = matchingProfiles(vin: vin)
         let fresh = freshProfile(vin: vin)
-        if let fresh { try validateProfile(fresh, expectedName: expected) }
         let cloud = try cloudRecord(vin: vin)
         if let cloud { try validateCloud(cloud, expectedName: expected) }
+        if let fresh { try validateProfile(fresh, expectedName: expected, cloud: cloud) }
         let preferredRaw = nonempty(fresh?.rawBLEIdentifier) ?? cloud?.target.rawIdentifier
         let declaredType = fresh?.pairCodeType ?? cloud?.pairCodeType
+        if let cloud, cloud.legacyPreset != nil {
+            guard fresh != nil else { throw ConfigurationError.expiredProfile }
+            return try PairCode.Configuration(rawIdentifier: cloud.target.rawIdentifier,
+                advertisedSuffix: expected, pairCodeType: 2, source: .cheryM1EIOS)
+        }
         if let raw = preferredRaw, let type = declaredType {
             return try PairCode.Configuration(rawIdentifier: raw, advertisedSuffix: expected, pairCodeType: type)
         }
@@ -215,8 +266,9 @@ enum SelfPairingConfigurationStore {
         let expected = try Self.expectedName(vin: vin, explicitName: expectedName)
         let configuration = try PairCode.Configuration(rawIdentifier: rawIdentifier,
             advertisedSuffix: expected, pairCodeType: type)
-        if let fresh = freshProfile(vin: vin) { try validateProfile(fresh, expectedName: expected) }
-        if let cloud = try cloudRecord(vin: vin) {
+        let cloud = try cloudRecord(vin: vin)
+        if let fresh = freshProfile(vin: vin) { try validateProfile(fresh, expectedName: expected, cloud: cloud) }
+        if let cloud {
             try validateCloud(cloud, expectedName: expected)
             guard cloud.target.rawIdentifier == configuration.target.rawIdentifier else { throw ConfigurationError.targetMismatch }
         }
@@ -242,13 +294,25 @@ enum SelfPairingConfigurationStore {
         let nameType = explicitInteger(record["bleNameType"])
         guard record["pairCodeType"] == nil || pairType != nil,
               record["bleNameType"] == nil || nameType != nil else { throw ConfigurationError.invalidCache }
-        return CloudRecord(target: target, pairCodeType: pairType, bleNameType: nameType)
+        var preset: CheryLegacyBLEPreset?
+        if let marker = record["legacyPreset"] {
+            guard let source = marker as? String,
+                  explicitInteger(record["version"]) == 2,
+                  let verified = CheryLegacyBLEPreset.resolve(modelCode: record["modelCode"] as? String,
+                    dkType: explicitInteger(record["dkType"]), prefix: record["bleNamePrefix"] as? String,
+                    nameType: nameType, locationType: explicitInteger(record["bleLocationType"]),
+                    advertisingType: explicitInteger(record["bleAdvertisingType"]), pairCodeType: pairType),
+                  verified.rawValue == source else { throw ConfigurationError.invalidCache }
+            preset = verified
+        }
+        return CloudRecord(target: target, pairCodeType: pairType, bleNameType: nameType, legacyPreset: preset)
     }
 
     private static func validateCloud(_ record: CloudRecord, expectedName: String) throws {
         guard record.target.advertisedName == expectedName else { throw ConfigurationError.targetMismatch }
-        if let type = record.bleNameType, type != 2 { throw ConfigurationError.unsupportedNameType }
-        if let type = record.pairCodeType, type != 2 { throw PairCode.Failure.unsupportedType }
+        if let type = record.bleNameType, type != 2, record.legacyPreset == nil { throw ConfigurationError.unsupportedNameType }
+        // 两条已复现的原厂分支：1 = 固定密钥 + 广播倒序，2 = 双 SHA256 派生。
+        if let type = record.pairCodeType, type != 1, type != 2 { throw PairCode.Failure.unsupportedType }
     }
 
     private static func matchingProfiles(vin: String) -> [DKProfile] {
@@ -258,10 +322,19 @@ enum SelfPairingConfigurationStore {
     private static func freshProfile(vin: String) -> DKProfile? {
         matchingProfiles(vin: vin).filter { $0.exp.isFinite && !$0.isExpired }.max { $0.exp < $1.exp }
     }
-    private static func validateProfile(_ profile: DKProfile, expectedName: String) throws {
+    private static func validateProfile(_ profile: DKProfile, expectedName: String, cloud: CloudRecord?) throws {
         if let knownName = try profileTargetName(profile), knownName != expectedName { throw ConfigurationError.targetMismatch }
-        if let type = profile.bleNameType, type != 2 { throw ConfigurationError.unsupportedNameType }
-        if let type = profile.pairCodeType, type != 2 { throw PairCode.Failure.unsupportedType }
+        if let cloud, cloud.legacyPreset != nil {
+            // A profile's numeric 1 is interpreted only alongside the exact
+            // same VIN's verified list contract and matching raw/hash target.
+            guard try profileTargetName(profile) != nil,
+                  nonempty(profile.rawBLEIdentifier).flatMap(SelfKeyTarget.normalized) == cloud.target.rawIdentifier else {
+                throw ConfigurationError.targetMismatch
+            }
+        }
+        if let type = profile.bleNameType, type != 2,
+           !(type == 1 && cloud?.legacyPreset != nil) { throw ConfigurationError.unsupportedNameType }
+        if let type = profile.pairCodeType, type != 1, type != 2 { throw PairCode.Failure.unsupportedType }
     }
     private static func profileTargetName(_ profile: DKProfile) throws -> String? {
         if let prefix = nonempty(profile.blePrefix), prefix.uppercased() != "CHR" {

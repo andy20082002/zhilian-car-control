@@ -8,11 +8,15 @@ import io.github.cheryvehiclesdk.energy
 object VehiclePresentation {
  private fun one(raw: Any?)=raw=="1" || (raw is Number && raw.toDouble()==1.0)
  fun powertrain(car: JSONObject): String = when {
+  car.optString("_provider")=="jetour" -> car.optString("powertrain").takeIf {it in setOf("fuel","hybrid","electric")} ?: "unknown"
   car.optString("platform")=="zhiyun" -> VehicleCapabilities.profile(car,"zhiyun0300").optString("powertrain")
   car.optString("platform")=="qq" || one(car.opt("powerType")) -> "electric"
   else -> car.optString("powertrain").ifBlank {VehicleCapabilities.profile(car,"chery").optString("powertrain")}
  }
+ fun jetourNtsp(car: JSONObject)=car.optString("_provider")=="jetour" && car.optString("_jetourPlatform")=="0"
+ fun stsp(car: JSONObject)=car.optString("platform")=="2" && !jetourNtsp(car)
  fun electric(car: JSONObject)=powertrain(car)=="electric"
+ fun prefersClimateHomeControl(car: JSONObject)=powertrain(car) in setOf("electric","hybrid")
  fun allows(action: Action,car: JSONObject)=ConfiguredControl.allows("basic:"+action.name,car.optString("platform")) && !(electric(car) && action in listOf(Action.START,Action.STOP))
  fun requireAction(action: Action,car: JSONObject) {check(allows(action,car)) {"当前车型不支持此操作；纯电车型请使用对应电源控制。"}}
  fun configured(c: ConfiguredControl,car: JSONObject) {ConfiguredControl.validate(c,car.optString("platform"));check(!(electric(car) && (c.action=="engine" || c.action=="toggle:ENGINE" || ConfiguredControl.basics[c.action] in listOf(Action.START,Action.STOP)))) {"纯电车型不支持燃油发动机启停。"}}

@@ -11,7 +11,7 @@ import io.github.cheryvehiclesdk.ControlCatalog
 import java.util.UUID
 
 
-class ControlArea(private val activity: Activity,private val key: String,private val platform: String,private val execute: (ConfiguredControl)->Unit,private val redraw: ()->Unit,private val pureElectric: Boolean=false,private val snapshot: JSONObject=JSONObject(),private val busyGroup: String="") {
+class ControlArea(private val activity: Activity,private val key: String,private val platform: String,private val execute: (ConfiguredControl)->Unit,private val redraw: ()->Unit,private val pureElectric: Boolean=false,private val snapshot: JSONObject=JSONObject(),private val busyGroup: String="",private val permissions: VehiclePermissionProfile) {
  private val prefs=activity.getSharedPreferences("control_area",Context.MODE_PRIVATE)
  private val ui=UiKit(activity)
  private fun allowed(action: String)=ConfiguredControl.allows(action,platform) && !(pureElectric && (action=="engine" || action=="toggle:ENGINE" || ConfiguredControl.basics[action] in listOf(Action.START,Action.STOP)))
@@ -26,7 +26,7 @@ class ControlArea(private val activity: Activity,private val key: String,private
   val card=ui.column().apply {minimumHeight=ui.dp(96);gravity=Gravity.CENTER_VERTICAL}
   ui.label(card,c.title,16f,ui.white,true);ui.space(card,8)
   ui.label(card,group?.let {StatefulControl.state(it,snapshot)} ?: "点按执行 · 发送前核对",12f,ui.secondary)
-  ui.interactive(card,enabled) {execute(c)};parent.addView(card)
+  ui.interactive(card,enabled && permissions.allows(c)) {execute(c)};parent.addView(card)
  }
  fun render(parent: LinearLayout,enabled: Boolean) {
   val head=ui.row();ui.weighted(head,ui.text("常用操作",16f,ui.white,true));head.addView(ui.iconButton(R.drawable.ic_info,"功能区使用帮助") {activity.startActivity(android.content.Intent(activity,ControlGuideActivity::class.java).putExtra("stsp",platform=="2"))});ui.gap(head,8);head.addView(ui.text("编辑",13f,ui.mint,true).apply {gravity=Gravity.CENTER;background=ui.shape(ui.card,14);setOnClickListener {edit()}},LinearLayout.LayoutParams(ui.dp(68),ui.dp(44)));parent.addView(head)
@@ -68,7 +68,7 @@ class ControlArea(private val activity: Activity,private val key: String,private
    card.addView(ui.text(c.title,prefs.getInt(key+".font",16).toFloat(),ui.white,true).apply {maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END})
    if(group!=null) card.addView(ui.text(if(group==busyGroup) "正在处理…" else StatefulControl.state(group,snapshot),12f,if(group==busyGroup) ui.orange else ui.mint,true))
    if(prefs.getBoolean(key+".hints",true) && c.height>=4) card.addView(ui.text(if(dragMode) "长按拖动 · 点按编辑" else group?.let {StatefulControl.hint(it,snapshot)} ?: if(c.action==ConfiguredControl.QQ_CHARGE_PAGE) "点按打开预约设置" else "点按执行 · 长按编辑",10f,ui.secondary))
-   ui.interactive(card,dragMode || enabled) {if(dragMode) configure(c) else execute(c)}
+   ui.interactive(card,dragMode || (enabled && permissions.allows(c))) {if(dragMode) configure(c) else execute(c)}
    card.setOnLongClickListener {if(dragMode) it.startDragAndDrop(android.content.ClipData.newPlainText("control-card",c.id),View.DragShadowBuilder(it),c,0) else configure(c);true};canvas.addView(card)
   }
  }
@@ -78,7 +78,7 @@ class ControlArea(private val activity: Activity,private val key: String,private
  }
  private fun choose() {
   val catalog=ControlCatalog.all();val options=StatefulControl.configured+ConfiguredControl.basics.mapValues {if(platform=="2" && it.value==Action.START) "启动发动机" else it.value.title}+ConfiguredControl.extras+STSPFeatureOptions.names.mapKeys {STSPFeatureOptions.PREFIX+it.key}+catalog.keys().asSequence().associateWith {catalog.getJSONObject(it).getString("label")}
-  val keys=options.keys.filter {allowed(it)}
+  val keys=options.keys.filter {allowed(it) && permissions.allows(it)}
   fun category(k: String): String = when {
    STSPFeatureOptions.feature(k) in setOf("charging_flap","charging_port_lock","charge_limit","battery_preheat","vehicle_power","phev_power")->"动力与充电"
    STSPFeatureOptions.feature(k) in setOf("sentinel_mode","defense_mode","welcome_light","low_beam")->"寻车与安防"
@@ -99,7 +99,15 @@ class ControlArea(private val activity: Activity,private val key: String,private
   val search=EditText(activity).apply {hint="搜索车控功能";setSingleLine();setTextColor(ui.white);setHintTextColor(ui.secondary)};body.addView(search)
   val list=ListView(activity);body.addView(list,LinearLayout.LayoutParams(-1,ui.dp(340)));var visible=categories;var searching=false
   fun update() {val query=search.text.toString().trim();searching=query.isNotEmpty();visible=if(searching) keys.filter {(options.getValue(it)+category(it)+it).contains(query,true)} else categories;list.adapter=ui.spinnerAdapter(visible.map {if(searching) options.getValue(it) else it})}
-  val dialog=AlertDialog.Builder(activity).setTitle("选择车控功能").setView(body).setNegativeButton("关闭",null).create()
+  val dialog=AlertDialog.Builder(activity).setTitle("选择车控功能").setView(body).setNegativeButton("关闭",null).setNeutralButton("常用预设") {_,_->
+   val presets=listOf("打开天窗" to "1","关闭天窗" to "0","天窗通风" to "2").map {(title,value)->ConfiguredControl(title=title,action="sunroof",parameters=JSONObject().put("skylightType","0").put("controlType",value))}+listOf(Action.TAIL_OPEN,Action.TAIL_CLOSE).map {ConfiguredControl(title=it.title,action="basic:"+it.name)}
+   val available=if(platform=="zhiyun") {
+    ConfiguredControl.extras.filterKeys {it.startsWith("zhiyun:") && permissions.allows(it)}
+     .map {(action,title)->ConfiguredControl(title=title,action=action)}
+   } else presets.filter {allowed(it.action) && permissions.allows(it)}
+   if(available.isEmpty()) {Toast.makeText(activity,"当前车辆没有可用的天窗或尾门预设",Toast.LENGTH_SHORT).show();return@setNeutralButton}
+   AlertDialog.Builder(activity).setTitle("常用预设").setItems(available.map {it.title}.toTypedArray()) {_,i->configure(available[i].copy(row=load().maxOfOrNull {it.row+it.height} ?: 0))}.setNegativeButton("关闭",null).show()
+  }.create()
   list.setOnItemClickListener {_,_,index,_->if(searching) {val key=visible[index];dialog.dismiss();configure(ConfiguredControl(title=options.getValue(key),action=key,row=load().maxOfOrNull {it.row+it.height} ?: 0))} else {val choices=groups.getValue(visible[index]);AlertDialog.Builder(activity).setTitle(visible[index]).setItems(choices.map {options.getValue(it)}.toTypedArray()) {_,i->dialog.dismiss();configure(ConfiguredControl(title=options.getValue(choices[i]),action=choices[i],row=load().maxOfOrNull {it.row+it.height} ?: 0))}.show()}}
   search.addTextChangedListener(object:android.text.TextWatcher {override fun beforeTextChanged(t:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(t:CharSequence?,start:Int,before:Int,count:Int)=update();override fun afterTextChanged(t:android.text.Editable?) {}});update();dialog.show()
 
@@ -132,6 +140,7 @@ class ControlArea(private val activity: Activity,private val key: String,private
   val items=load();val order=field("排列顺序 1–${items.size+1}",(items.indexOfFirst {it.id==item.id}.takeIf {it>=0}?.plus(1) ?: items.size+1).toString())
   val d=AlertDialog.Builder(activity).setTitle("编辑操作").setView(ScrollView(activity).apply {addView(body)}).setPositiveButton("保存",null).setNegativeButton("取消",null).setNeutralButton("删除") {_,_->save(items.filter {it.id!=item.id})}.create()
   d.setOnShowListener {d.getButton(-1).setOnClickListener {try {val edited=item.copy(title=title.text.toString().trim(),parameters=JSONObject().apply {parameterReaders.forEach {(k,read)->read()?.let {put(k,it)}}},width=width.text.toString().toInt(),height=height.text.toString().toInt(),column=column.text.toString().toInt(),row=row.text.toString().toInt());val c=if(toggle?.isChecked==true) StatefulControl.convert(edited,toggleGroup!!) else if(StatefulControl.group(edited.action)!=null) edited.copy(action="basic:"+when(toggleGroup) {"LOCK"->"LOCK";"AIR"->"AIR_ON";"WINDOW"->"OPEN";else->"START"}) else edited;ConfiguredControl.validate(c,platform)
+   check(permissions.allows(c)) {"当前车辆未开放该操作"}
    val next=items.filter {it.id!=item.id}.toMutableList();next.add((order.text.toString().toInt()-1).coerceIn(0,next.size),c)
    if(prefs.getBoolean(key+".free",false)) require(next.indices.all {i->next.indices.all {j->i==j || !overlap(next[i],next[j])}}) {"卡片重叠，请调整位置或大小"}
    save(next);d.dismiss()

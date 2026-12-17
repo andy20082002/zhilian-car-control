@@ -87,7 +87,7 @@ struct VehicleWidgetView: View {
                             .font(.system(size: 9)).foregroundStyle(.orange).lineLimit(1)
                     }
                 } else {
-                    Label("智联车控", systemImage: "car.side.fill").font(.headline).foregroundStyle(mint)
+                    Label("奇瑞车控", systemImage: "car.side.fill").font(.headline).foregroundStyle(mint)
                     Spacer()
                     Text(entry.standalone ? "长按组件 → 编辑小组件，填写完整的 17 位 VIN" : entry.cache.loggedIn ? "长按组件 → 编辑小组件，选择车辆" : entry.cache.message)
                         .font(.caption).foregroundStyle(.secondary)
@@ -149,7 +149,7 @@ struct CheryVehicleWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: WidgetStore.kind, intent: ConfigureVehicleWidget.self, provider: VehicleWidgetProvider()) { entry in
             VehicleWidgetView(entry: entry)
-        }.configurationDisplayName("智联车控 · 共享车况").description("直接在桌面控制爱车、刷新车况并查询回执。需登录和解锁设备。")
+        }.configurationDisplayName("奇瑞车控 · 共享车况").description("直接在桌面控制爱车、刷新车况并查询回执。需登录和解锁设备。")
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
@@ -171,7 +171,7 @@ struct CheryStandaloneVehicleWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: "CheryStandaloneVehicleWidget", intent: ConfigureStandaloneWidget.self, provider: StandaloneVehicleWidgetProvider()) { entry in
             VehicleWidgetView(entry: entry)
-        }.configurationDisplayName("智联车控 · 独立控制")
+        }.configurationDisplayName("奇瑞车控 · 独立控制")
             .description("无需应用组共享权限。填写完整 VIN，直接点组件控制车辆；不显示缓存车况。需保持 App 登录，操作可能要求设备验证。")
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }

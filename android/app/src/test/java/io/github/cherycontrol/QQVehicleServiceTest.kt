@@ -16,7 +16,7 @@ class QQVehicleServiceTest {
   override fun write(name: String,value: String?) {if(rejectTicket && name=="qq.ticket") error("disk failure");if(value==null) values.remove(name) else values[name]=value}
  }
  private inner class Fake: HTTPTransport {
-  var empty=false;var lose=false;var deny=false;var loginDeny=false;var wrongVin=false;var loginPhone="00000000000"
+  var loginHttp401=false;var empty=false;var lose=false;var deny=false;var loginDeny=false;var wrongVin=false;var loginPhone="00000000000"
   val paths=mutableListOf<String>();val writes=mutableListOf<JSONObject>();val authHeaders=mutableListOf<Map<String,String>>()
   var seq="";var sms=0
   override fun request(method: String,url: String,headers: Map<String,String>,body: String?,timeoutMillis: Int): HTTPResponse {
@@ -26,7 +26,7 @@ class QQVehicleServiceTest {
     path.endsWith("myCarList")->reply("0",JSONArray().apply {if(!empty) put(JSONObject().put("vinCode",vin).put("carName","QQ3测试车").put("carType",99))})
     path.endsWith("generateValidateCode")->reply("0",JSONObject().put("imageBase64","fixture-image"))
     path.endsWith("withImage")->{sms++;reply("0",null)}
-    path.endsWith("loginWithBody2")->if(loginDeny) HTTPResponse(200,"""{"code":"500","msg":"00000000000 123456 failed"}""") else reply("0",JSONObject().put("token","new-qq-token"))
+    path.endsWith("loginWithBody2")->if(loginHttp401) HTTPResponse(401,"{}") else if(loginDeny) HTTPResponse(200,"""{"code":"500","msg":"00000000000 123456 failed"}""") else reply("0",JSONObject().put("token","new-qq-token"))
     path.endsWith("getTspSdkToken")->reply("200",JSONObject().put("sdk_token","qq-sdk").put("userId","qq-user"),"status")
     path=="/asd/v1/rt/data"->HTTPResponse(200,JSONObject().put("code","000000").put("body",JSONObject().put("vin",if(wrongVin) "LBBBBBBBBBBBBBBBB" else vin).put("doorLock",0).put("airState",1).put("electricitySurplus",62)).toString())
     path=="/asd/v1/vehicle/charge"->HTTPResponse(200,"""{"code":"000000","body":{"mainSwitch":1,"chargeAppointPlans":[]}}""")
@@ -77,5 +77,10 @@ class QQVehicleServiceTest {
   val w=WidgetRecord(10,"revision","token",vin,"QQ3","qq:"+"a".repeat(64),25,5,provider="qq")
   assertEquals("qq",WidgetRecord.parse(w.json()).provider)
   assertFalse(WidgetCustomization.available("engineStart","qq"));assertTrue(WidgetCustomization.available("toggleAir","qq"));assertFalse(WidgetCustomization.available("findCar","qq"))
+ }
+ @Test fun login401IsNotMisreportedAsSessionExpiryAndDoesNotErasePreviousSession() {
+  val s=store();val f=Fake().apply {loginHttp401=true};val v=service(s,f);val before=s.read("qq.session")
+  val e=assertThrows(IllegalStateException::class.java) {v.login("00000000000","123456",true)}
+  assertTrue(e.message!!.contains("HTTP 401"));assertEquals(before,s.read("qq.session"));assertEquals(1,f.paths.count {it.endsWith("loginWithBody2")})
  }
 }

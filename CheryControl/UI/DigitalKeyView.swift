@@ -28,115 +28,199 @@ struct DigitalKeyView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                Text("首次使用时联网领取本机钥匙，之后返回数字钥匙页面连接车辆。钥匙能否使用取决于当前车辆授权。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+        let theme = StudioTheme(scheme: colorScheme)
+        let claimDisabled = service.busy || vin.isEmpty || !vinAuthorized || model.isDemo || !licenseReady
+        ZStack(alignment: .top) {
+            theme.background.ignoresSafeArea()
+            RadialGradient(
+                colors: [(service.hasMaterial ? theme.statusReady : theme.accent).opacity(theme.isDark ? 0.14 : 0.09), .clear],
+                center: .top,
+                startRadius: 10,
+                endRadius: 260
+            )
+            .ignoresSafeArea()
 
-            Section("当前车辆") {
-                LabeledContent("车辆", value: carName)
-                if !vin.isEmpty {
-                    LabeledContent("VIN 尾号", value: String(vin.suffix(4)))
-                } else {
-                    Text("回主界面选中一台车后再进来。").font(.caption).foregroundStyle(.orange)
-                }
-                #if DEBUG
-                if !service.accountTail.isEmpty {
-                    LabeledContent("账号尾号", value: service.accountTail)
-                }
-                #endif
-                LabeledContent("车辆关联") {
-                    Text(vinAuthorized ? "已关联当前账号" : "不在当前车辆列表")
-                        .foregroundStyle(vinAuthorized ? Color.secondary : Color.orange)
-                }
-            }
-
-            Section {
-                if service.hasMaterial {
-                    Label("已保存本机钥匙", systemImage: "checkmark.seal.fill")
-                        .foregroundStyle(.green)
-                    Text("本机保存情况不代表当前车辆授权已通过。请返回数字钥匙页面连接车辆，并在车旁确认实际使用结果。")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Button {
-                        confirmingClaimAll = true
-                    } label: {
-                        Label("领取钥匙", systemImage: "arrow.down.circle.fill")
-                            .font(.body.weight(.medium))
-                    }
-                    .disabled(service.busy || vin.isEmpty || !vinAuthorized || model.isDemo || !licenseReady)
-                }
-
-                if service.busy {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("正在处理，请稍候…").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            } header: {
-                Text("本机钥匙")
-            } footer: {
-                Text("领取需要联网并登记本机身份。请确认登录的是拥有这辆车钥匙权限的账号。")
-            }
-
-            Section("当前状态") {
-                Text(userMessage).font(.callout)
-                Button("重新检查领取状态") {
-                    Task {
-                        await service.syncAccount(vin: vin)
-                        if service.step != .idle, service.step != .uncertain, vinAuthorized {
-                            await service.queryKeyStatus(vin: vin)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    // Hero Vehicle & Key Card
+                    VStack(spacing: 14) {
+                        ZStack {
+                            Circle()
+                                .fill((service.hasMaterial ? theme.statusReady : theme.accent).opacity(0.14))
+                                .frame(width: 74, height: 74)
+                            Image(systemName: service.hasMaterial ? "checkmark.seal.fill" : "key.fill")
+                                .font(.system(size: 30, weight: .semibold))
+                                .foregroundStyle(service.hasMaterial ? theme.statusReady : theme.accent)
                         }
-                    }
-                }
-                .disabled(service.busy || vin.isEmpty || !vinAuthorized || model.isDemo || !licenseReady)
-            }
 
-            if service.hasMaterial {
-                Section {
-                    DisclosureGroup("钥匙需要重新领取？") {
-                        Text("仅在钥匙失效或账号授权变更后使用。先核对当前账号和车辆，避免重复操作。")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Button("重新领取钥匙") { confirmingClaimAll = true }
-                            .disabled(service.busy || vin.isEmpty || !vinAuthorized || model.isDemo || !licenseReady)
-                    }
-                }
-            }
+                        VStack(spacing: 4) {
+                            Text(service.hasMaterial ? "已保存本机钥匙" : "领取本机数字钥匙")
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(theme.primaryText)
+                            Text(carName + (vin.isEmpty ? "" : " · VIN \(vin.suffix(4))"))
+                                .font(.caption)
+                                .foregroundStyle(theme.secondaryText)
+                        }
 
-            Section {
-                Button {
-                    dismiss()
-                } label: {
-                    Label("返回数字钥匙", systemImage: "key.horizontal.fill")
-                }
-                .disabled(service.busy)
-            }
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(vinAuthorized ? theme.statusReady : theme.statusWarn)
+                                .frame(width: 6, height: 6)
+                            Text(vinAuthorized ? "已关联当前账号" : "不在当前车辆列表")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(vinAuthorized ? theme.statusReady : theme.statusWarn)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background((vinAuthorized ? theme.statusReady : theme.statusWarn).opacity(0.12), in: Capsule())
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(18)
+                    .background(theme.dockSurface, in: RoundedRectangle(cornerRadius: 22))
+                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(theme.borderGradient, lineWidth: 1))
+                    .shadow(color: theme.cardShadow, radius: 12, y: 5)
 
-            #if DEBUG
-            Section {
-                DisclosureGroup("开发诊断", isExpanded: $showSteps) {
-                    LabeledContent("公钥指纹", value: service.fingerprint.isEmpty ? "尚未生成" : String(service.fingerprint.prefix(16)) + "…")
-                    LabeledContent("开通阶段", value: service.step.title)
-                    if let status = service.keyStatus {
-                        LabeledContent("云端钥匙状态", value: "\(status)")
+                    // Primary Claim / Return CTA
+                    if !service.hasMaterial {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            confirmingClaimAll = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                if service.busy {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "arrow.down.circle.fill")
+                                        .font(.system(size: 16, weight: .semibold))
+                                }
+                                Text(service.busy ? "正在领取钥匙…" : "一键领取本机钥匙")
+                                    .font(.system(size: 16, weight: .bold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 15)
+                            .background(
+                                LinearGradient(colors: [theme.accent, theme.accent.opacity(0.82)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                                in: RoundedRectangle(cornerRadius: 18)
+                            )
+                            .foregroundStyle(theme.isDark ? Color.black : Color.white)
+                            .shadow(color: theme.accent.opacity(0.32), radius: 10, y: 4)
+                        }
+                        .disabled(claimDisabled)
+                        .opacity(claimDisabled ? 0.45 : 1)
+                    } else {
+                        Button {
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "key.horizontal.fill")
+                                Text("返回数字钥匙连接车辆")
+                                    .font(.system(size: 15, weight: .bold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(theme.statusReady.opacity(0.16), in: RoundedRectangle(cornerRadius: 16))
+                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(theme.statusReady.opacity(0.4), lineWidth: 1))
+                            .foregroundStyle(theme.statusReady)
+                        }
+                        .disabled(service.busy)
                     }
-                    LabeledContent("允许领取", value: service.allowsDownload ? "是" : "否")
-                    stepsContent
-                    Button("清理开通会话", role: .destructive) {
-                        service.resetProvisioningSession()
+
+                    // Status Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("当前状态")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.secondaryText)
+                        Text(userMessage)
+                            .font(.subheadline)
+                            .foregroundStyle(theme.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Button {
+                            Task {
+                                await service.syncAccount(vin: vin)
+                                if service.step != .idle, service.step != .uncertain, vinAuthorized {
+                                    await service.queryKeyStatus(vin: vin)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.clockwise")
+                                Text("重新检查领取状态")
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(theme.accent.opacity(0.12), in: Capsule())
+                        }
+                        .disabled(claimDisabled)
+                        .opacity(claimDisabled ? 0.45 : 1)
                     }
-                    Text("只清理本机保存的开通会话；保留私钥和钥匙材料，不代表删除云端钥匙。")
-                        .font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background(theme.dockSurface, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(theme.borderGradient, lineWidth: 1))
+
+                    if service.hasMaterial {
+                        DisclosureGroup("钥匙失效或授权变更？重新领取") {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("仅在钥匙失效或账号授权变更后使用。先核对当前账号和车辆，避免重复操作。")
+                                    .font(.caption)
+                                    .foregroundStyle(theme.secondaryText)
+                                Button("重新领取钥匙") { confirmingClaimAll = true }
+                                    .buttonStyle(.bordered)
+                                    .disabled(claimDisabled)
+                            }
+                            .padding(.top, 8)
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.primaryText)
+                        .padding(16)
+                        .background(theme.dockSurface, in: RoundedRectangle(cornerRadius: 20))
+                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(theme.borderGradient, lineWidth: 1))
+                    }
+
+                    #if DEBUG
+                    DisclosureGroup("开发诊断", isExpanded: $showSteps) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if !service.accountTail.isEmpty {
+                                LabeledContent("账号尾号", value: service.accountTail)
+                            }
+                            LabeledContent("公钥指纹", value: service.fingerprint.isEmpty ? "尚未生成" : String(service.fingerprint.prefix(16)) + "…")
+                            LabeledContent("开通阶段", value: service.step.title)
+                            if let status = service.keyStatus {
+                                LabeledContent("云端钥匙状态", value: "\(status)")
+                            }
+                            LabeledContent("允许领取", value: service.allowsDownload ? "是" : "否")
+                            Divider().overlay(theme.divider)
+                            stepsContent
+                            Button("清理开通会话", role: .destructive) {
+                                service.resetProvisioningSession()
+                            }
+                            Text("只清理本机保存的开通会话；保留私钥和钥匙材料，不代表删除云端钥匙。")
+                                .font(.caption2)
+                                .foregroundStyle(theme.secondaryText)
+                        }
+                        .font(.footnote)
+                        .padding(.top, 8)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(16)
+                    .background(theme.dockSurface, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(theme.borderGradient, lineWidth: 1))
+                    #endif
+
+                    Text("首次使用时联网领取本机钥匙，之后返回数字钥匙页面连接车辆。钥匙能否使用取决于当前车辆授权。")
+                        .font(.caption2)
+                        .foregroundStyle(theme.tertiaryText)
+                        .padding(.horizontal, 4)
                 }
-                .font(.footnote)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
             }
-            #endif
         }
         .navigationTitle(pageTitle)
         .navigationBarTitleDisplayMode(.inline)
-        .scrollContentBackground(.hidden)
-        .background(StudioTheme(scheme: colorScheme).background)
         .task {
             service.loadLocalState()
             if !model.isDemo { await service.syncAccount(vin: vin) }

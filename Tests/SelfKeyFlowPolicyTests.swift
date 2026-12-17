@@ -2,6 +2,16 @@ import XCTest
 @testable import CheryCore
 
 final class SelfKeyFlowPolicyTests: XCTestCase {
+    func testNewModelMaterialMustBelongToTheSelectedVehicle() {
+        let vin = "LVVTEST0000000001"
+        XCTAssertTrue(SelfKeyFlowPolicy.materialMatchesVehicle(materialVIN: " lvvtest0000000001 ", selectedVIN: vin))
+        for other in [nil, "", "LVVTEST0000000002", "0000000001", "LVVTEST000000000I"] {
+            XCTAssertFalse(SelfKeyFlowPolicy.materialMatchesVehicle(materialVIN: other, selectedVIN: vin))
+        }
+        XCTAssertFalse(SelfKeyFlowPolicy.materialMatchesVehicle(materialVIN: "", selectedVIN: ""))
+        XCTAssertFalse(SelfKeyFlowPolicy.materialMatchesVehicle(materialVIN: "INVALID", selectedVIN: "INVALID"))
+    }
+
     func testAdvertisementUsesLiveNameAndIsolatesTargetAndPeripheral() {
         let first = UUID(), second = UUID()
         XCTAssertEqual(SelfKeyFlowPolicy.advertisedName(local: " chra ", cached: "CHRB"), "CHRA")

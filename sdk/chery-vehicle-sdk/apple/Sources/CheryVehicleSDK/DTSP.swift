@@ -61,6 +61,11 @@ enum DTSP {
         out[name] = ["airType", "airControlType"].contains(key) ? .number(Double(int)) : .string(String(int))
       } else { out[name] = value }
     }
+    // Some DTSP vehicles reject a switch-only shutdown with business code 401.
+    if family == "air", out["airState"] == .number(0) {
+      if out["airTemperature"] == nil { out["airTemperature"] = .string("24") }
+      if out["airTime"] == nil { out["airTime"] = .string("10") }
+    }
     return ("/cheryAppControl/vehicleRemoteControl/vehicleCommand/" + endpoint, out)
   }
   static func result(_ data: JSON, ticket: CommandTicket) -> CommandResult {

@@ -187,7 +187,7 @@ public enum DiagnosticRedactor {
     }
     private static func sensitive(_ key: String) -> Bool {
         let key = normalized(key)
-        let exact: Set<String> = ["imagecode", "imagebase64", "iv", "sign", "key", "codeverifier", "lat", "lon", "lng", "hostName".lowercased(),
+        let exact: Set<String> = ["pcode", "imagecode", "imagebase64", "iv", "sign", "key", "codeverifier", "lat", "lon", "lng", "hostName".lowercased(),
             "iccid", "imei", "imsi", "blemac", "mac", "macaddress", "sn", "serialnumber", "licensenum", "licenseplate", "platenumber", "owner"]
         return exact.contains(key) || ["globalid", "validatecode", "token", "password", "passwd", "secret", "authorization", "cookie", "signature", "deviceid", "devicecode", "userid", "username", "mobile", "phone", "latitude", "longitude", "location", "coordinate", "address", "email", "verification", "verifycode", "slideverify", "captcha", "smscode", "passcode", "otp", "idcard", "certno", "realname", "ownername", "nickname", "random", "encryptparam", "ciphertext"].contains { key.contains($0) }
     }

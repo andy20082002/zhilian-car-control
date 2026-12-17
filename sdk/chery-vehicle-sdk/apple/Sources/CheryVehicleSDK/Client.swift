@@ -51,6 +51,7 @@ public actor CheryClient {
   private var session = Session(), active = false, lastSeq: Int64 = 0
   private var controlCredential = ""
   private var stspCache = STSP()
+  private var cachedVehicles: (list: [JSON], at: Date)?
   private let beforeSubmit: @Sendable (CommandTicket) throws -> Void
   public init(
     config: Config, transport: any HTTPTransport = URLSessionTransport(), timeout: TimeInterval = 20, loginChannel: CheryLoginChannel = .app,
@@ -81,15 +82,22 @@ public actor CheryClient {
     guard (value.auth_channel ?? "app") == loginChannel.rawValue else { throw CheryError.authentication }
     session = value.sanitized()
     stspCache = STSP()
+    cachedVehicles = nil
     controlCredential = ""
   }
   public func exportSession() -> Session { session.sanitized() }
+  public func seedCachedVehicles(_ list: [JSON]) {
+    guard !list.isEmpty, list.allSatisfy({ $0.object != nil }) else { return }
+    // Seed with distantPast so an online session refreshes once, while a 504 outage still falls back cleanly.
+    cachedVehicles = (list, Date.distantPast)
+  }
   public func clearSession() throws {
     try begin()
     defer { active = false }
     session = Session()
     session.auth_channel = loginChannel == .app ? nil : loginChannel.rawValue
     stspCache = STSP()
+    cachedVehicles = nil
     controlCredential = ""
   }
   private func expired(_ value: JSON?) -> Bool {
@@ -438,18 +446,33 @@ public actor CheryClient {
       throw CheryError.uncertain(CommandTicket(vin: car["vin"].text, seq: "", action: action, accepted: false, platform: 1))
     }
   }
-  private func listVehicles() async throws -> [JSON] {
-    let v = try await app(
-      "web/chery/car-service/v2/car-manage/list", method: "GET", query: [("mergeAuthFlag", "1")],
-      retry: true)
-    guard let a = v.array, a.allSatisfy({ $0.object != nil }) else {
-      throw CheryError.protocolError
+  private func listVehicles(allowStaleFallback: Bool = true) async throws -> [JSON] {
+    do {
+      let v = try await app(
+        "web/chery/car-service/v2/car-manage/list", method: "GET", query: [("mergeAuthFlag", "1")],
+        retry: true)
+      guard let a = v.array, a.allSatisfy({ $0.object != nil }) else {
+        throw CheryError.protocolError
+      }
+      cachedVehicles = (a, Date())
+      return a
+    } catch {
+      if allowStaleFallback, let cached = cachedVehicles, !cached.list.isEmpty {
+        // Never mask authentication failures with stale cache.
+        if case CheryError.authentication = error { throw error }
+        if case CheryError.http(let code) = error, code == 401 || code == 403 { throw error }
+        return cached.list
+      }
+      throw error
     }
-    return a
   }
-  public func vehicles() async throws -> [JSON] {
+  public func vehicles(preferCache: Bool = false) async throws -> [JSON] {
     try begin()
     defer { active = false }
+    if preferCache, let cached = cachedVehicles, !cached.list.isEmpty,
+       Date().timeIntervalSince(cached.at) < 300 {
+      return cached.list
+    }
     return try await listVehicles()
   }
   private func stspRequest(_ path: String, body: JSON, key: Data?, settings: JSON) async throws -> JSON {
@@ -480,7 +503,14 @@ public actor CheryClient {
   }
 
   private func vehicle(_ vin: String?) async throws -> JSON {
-    let matches = try await listVehicles().filter { vin == nil || $0["vin"].text == vin }
+    let source: [JSON]
+    if let cached = cachedVehicles, !cached.list.isEmpty,
+       Date().timeIntervalSince(cached.at) < 300 {
+      source = cached.list
+    } else {
+      source = try await listVehicles()
+    }
+    let matches = source.filter { vin == nil || $0["vin"].text == vin }
     guard matches.count == 1 else { throw CheryError.invalidInput }
     let car = matches[0]
     guard car["vin"].text.utf8.count == 17, car["vin"].text.range(of: "^[A-HJ-NPR-Z0-9]{17}$", options: .regularExpression) != nil
@@ -488,12 +518,24 @@ public actor CheryClient {
     guard ["0", "1", "2"].contains(car["platform"].text) else { throw CheryError.unsupported }
     return car
   }
-  private func tripRecord(_ kind: String, vin: String?) async throws -> JSON {
+  private func tripRecord(_ kind: String, vin: String?, day: String? = nil) async throws -> JSON {
     try begin()
     defer { active = false }
     let car = try await vehicle(vin)
-    guard car["platform"].text == "1" else { throw CheryError.unsupported }
     var body: [String: JSON] = ["vin": car["vin"]]
+    switch car["platform"] {
+    case .string("0"), .number(0):
+      let paths = ["switchData": "/asd/v1/vehicle/drive/record/state",
+        "lastTime": "/asd/v1/vehicle/drive/record/last", "lastTimeDetailed": "/asd/v1/vehicle/drive/record/last/detail",
+        "record": "/asd/v1/vehicle/drive/record", "oneDay": "/asd/v1/vehicle/drive/record/day"]
+      guard let path = paths[kind] else { throw CheryError.unsupported }
+      if kind == "oneDay", let day { body["day"] = .string(day) }
+      return try await native(path, body)
+    case .string("1"), .number(1):
+      guard kind != "record" else { throw CheryError.unsupported }
+    default: throw CheryError.unsupported
+    }
+    if kind == "oneDay", let day { body["searchDate"] = .string(day) }
     if kind == "switchData" {
       try await ensureSDK()
       guard let user = session.sdk["dtspUserId"], !user.text.isEmpty else { throw CheryError.authentication }
@@ -504,6 +546,19 @@ public actor CheryClient {
   public func tripRecordState(vin: String? = nil) async throws -> JSON { try await tripRecord("switchData", vin: vin) }
   public func lastTrip(vin: String? = nil) async throws -> JSON { try await tripRecord("lastTime", vin: vin) }
   public func lastTripDetail(vin: String? = nil) async throws -> JSON { try await tripRecord("lastTimeDetailed", vin: vin) }
+  /// NTSP date index. Read individual trips using oneDayTrips(day:vin:).
+  public func tripRecords(vin: String? = nil) async throws -> JSON { try await tripRecord("record", vin: vin) }
+  public func oneDayTrips(day: String, vin: String? = nil) async throws -> JSON {
+    guard day.range(of: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", options: .regularExpression) != nil,
+          !day.hasPrefix("0000") else { throw CheryError.invalidInput }
+    let parts = day.split(separator: "-").compactMap { Int($0) }
+    guard parts.count == 3 else { throw CheryError.invalidInput }
+    let year = parts[0], month = parts[1], date = parts[2]
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    guard day.utf8.count == 10, month >= 1, month <= 12, date >= 1, date <= days[month - 1] else { throw CheryError.invalidInput }
+    return try await tripRecord("oneDay", vin: vin, day: day)
+  }
   public func state(vin: String? = nil) async throws -> JSON {
     try begin()
     defer { active = false }
