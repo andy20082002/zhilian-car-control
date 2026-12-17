@@ -23,6 +23,7 @@ fun webMapServiceHost(): String = providers.environmentVariable("CHERY_AMAP_WEB_
 val bundledVehicleSDKVersion = rootProject.file("../sdk/chery-vehicle-sdk/android/VERSION").readText().trim().also {
     require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(it)) {"Invalid bundled vehicle SDK version"}
 }
+val bluetoothKeyEnabled = providers.gradleProperty("cheryBluetoothKey").map(String::toBoolean).getOrElse(true)
 android {
     namespace = "io.github.cherycontrol"
     compileSdk = 35
@@ -37,7 +38,18 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
-    sourceSets["main"].java.srcDir("src/noBle/java")
+    if (bluetoothKeyEnabled) {
+        sourceSets["main"].java.srcDir("../bluetooth-key/src")
+        sourceSets["debug"].manifest.srcFile("../bluetooth-key/AndroidManifest.xml")
+        sourceSets["release"].manifest.srcFile("../bluetooth-key/AndroidManifest.xml")
+        sourceSets["test"].java.srcDir("../bluetooth-key/test")
+        sourceSets["androidTest"].java.srcDir("../bluetooth-key/androidTest")
+        sourceSets["main"].res.srcDir("../bluetooth-key/res")
+        sourceSets["debug"].assets.srcDir("../bluetooth-key/assets")
+        sourceSets["release"].assets.srcDir("../bluetooth-key/assets")
+    } else {
+        sourceSets["main"].java.srcDir("src/noBle/java")
+    }
     sourceSets["test"].resources.srcDir("../../sdk/chery-vehicle-sdk/android/src/main/assets")
     sourceSets["test"].resources.srcDir("../../sdk/chery-vehicle-sdk/android/src/test/resources")
     signingConfigs {
@@ -67,6 +79,7 @@ android {
     }
 }
 dependencies {
+    if (bluetoothKeyEnabled) implementation(project(":chery-bluetooth-key"))
     implementation(project(":chery-sdk"))
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("junit:junit:4.13.2")

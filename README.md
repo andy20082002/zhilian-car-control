@@ -1,8 +1,8 @@
-# 智联车控（开源版）
+# 智联车控（云控/蓝牙钥匙版）
 
 **[写在开源这一天](docs/写在开源这一天.md)**
 
-原生 iOS、Android、HarmonyOS 车控客户端及 Home Assistant 示例。支持云端车控，并提供 iOS 蓝牙钥匙源码；不包含原项目历史、厂商二进制、个人车辆授权材料或服务器管理工具。
+原生 iOS、Android、HarmonyOS 车控客户端及 Home Assistant 示例。支持云端车控，并提供 iOS 和 Android 蓝牙钥匙源码；不包含原项目历史、厂商二进制、个人车辆授权材料或服务器管理工具。
 
 ## iOS
 
@@ -14,7 +14,7 @@
 
 ## Android
 
-需要 JDK 17、Android SDK 35。进入 android 目录执行 `./gradlew :app:assembleDebug`。正式签名请使用自己的本机/CI 配置，不包含开发者证书。地图功能需配置自己的地图 Key。Android 开源构建使用无蓝牙私有模块的配置。
+需要 JDK 17、Android SDK 35。进入 android 目录执行 `./gradlew :app:assembleDebug`。正式签名请使用自己的本机/CI 配置，不包含开发者证书。地图功能需配置自己的地图 Key。Android 默认启用蓝牙钥匙模块。详情见 [Android 蓝牙钥匙](android/bluetooth-key/README.md)。
 
 ## HarmonyOS
 
